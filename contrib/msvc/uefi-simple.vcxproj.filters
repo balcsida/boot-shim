@@ -68,6 +68,12 @@
     <ClInclude Include="..\..\include\EFIApp.h">
       <Filter>Header Files\Application</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\Menu.h">
+      <Filter>Header Files\Application</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\include\Font16x32.h">
+      <Filter>Header Files\Application</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\scm.h">
       <Filter>Header Files\Primitives</Filter>
     </ClInclude>
@@ -83,6 +89,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\src\EFIApp.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\Menu.c">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\Context.c">

@@ -4,6 +4,7 @@
 #include "PreloaderEnvironment.h"
 #include "BlBootConfiguration.h"
 #include "application.h"
+#include "Menu.h"
 
 // Moves the LOAD segment to the address it was linked for.
 // Boot services are gone by the time this runs.
@@ -511,6 +512,50 @@ static BOOLEAN FindLoadSegment32(
 	return FALSE;
 }
 
+// Tells whether a volume has the file in its root, without reading it.
+static BOOLEAN VolumeHasFile(
+	EFI_HANDLE VolumeHandle,
+	CHAR16* FileName
+)
+{
+	EFI_STATUS Status;
+	EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *EfiSfsProtocol = NULL;
+	EFI_FILE_PROTOCOL *FileProtocol = NULL;
+	EFI_FILE_PROTOCOL *PayloadFileProtocol = NULL;
+
+	Status = gBS->HandleProtocol(
+		VolumeHandle,
+		&gEfiSimpleFileSystemProtocolGuid,
+		(VOID**) &EfiSfsProtocol
+	);
+
+	if (EFI_ERROR(Status)) return FALSE;
+
+	Status = EfiSfsProtocol->OpenVolume(
+		EfiSfsProtocol,
+		&FileProtocol
+	);
+
+	if (EFI_ERROR(Status)) return FALSE;
+
+	Status = FileProtocol->Open(
+		FileProtocol,
+		&PayloadFileProtocol,
+		FileName,
+		EFI_FILE_MODE_READ,
+		EFI_FILE_READ_ONLY | EFI_FILE_HIDDEN | EFI_FILE_SYSTEM
+	);
+
+	if (!EFI_ERROR(Status))
+	{
+		PayloadFileProtocol->Close(PayloadFileProtocol);
+	}
+
+	FileProtocol->Close(FileProtocol);
+
+	return !EFI_ERROR(Status);
+}
+
 // Reads a whole file from the root of one volume into a pool buffer.
 // EFI_NOT_FOUND means the volume simply does not have it.
 static EFI_STATUS ReadPayloadFromVolume(
@@ -824,6 +869,51 @@ static EFI_STATUS PrepareUefiEnvironment(
 	return EFI_SUCCESS;
 }
 
+typedef enum _BOOT_MENU_POLICY {
+	// Shown only when there is more than one payload to choose from
+	BootMenuAutomatic = 0,
+	BootMenuAlways,
+	BootMenuNever
+} BOOT_MENU_POLICY;
+
+// Reads the boot menu options from the BCD entry of this application
+static VOID ReadMenuOptions(
+	PBOOT_APPLICATION_PARAMETER_BLOCK BootAppParameters,
+	BOOT_MENU_POLICY* Policy,
+	UINTN* TimeoutSeconds
+)
+{
+	EFI_STATUS Status;
+	BL_LOADED_APPLICATION_ENTRY BlpApplicationEntry;
+	UINT64 BcdIntegerValue = 0;
+	BOOLEAN BcdBoolValue = FALSE;
+
+	*Policy = BootMenuAutomatic;
+	*TimeoutSeconds = BOOT_MENU_DEFAULT_TIMEOUT;
+
+	if (BootAppParameters == NULL) return;
+
+	BlGetLoadedApplicationEntry(BootAppParameters,
+		&BlpApplicationEntry);
+
+	Status = BlGetBootOptionBoolean(BlpApplicationEntry.BcdData,
+		BCD_OPTION_SHOW_BOOT_MENU,
+		(BOOLEAN*)&BcdBoolValue);
+	if (!EFI_ERROR(Status))
+	{
+		*Policy = BcdBoolValue ? BootMenuAlways : BootMenuNever;
+	}
+
+	// Seconds before the highlighted entry starts on its own, 0 to wait
+	Status = BlGetBootOptionInteger(BlpApplicationEntry.BcdData,
+		BCD_OPTION_BOOT_MENU_TIMEOUT,
+		(UINT64*)&BcdIntegerValue);
+	if (!EFI_ERROR(Status) && BcdIntegerValue <= 9999)
+	{
+		*TimeoutSeconds = (UINTN)BcdIntegerValue;
+	}
+}
+
 // This is the actual entrypoint.
 // Application entrypoint (must be set to 'efi_main' for gnu-efi crt0 compatibility)
 EFI_STATUS efi_main(
@@ -846,8 +936,21 @@ EFI_STATUS EFIApp_Main(
 	EFI_HANDLE *SfsHandles = NULL;
 
 	// Payloads in order of preference. The AArch64 UEFI wins over LK when a
-	// device carries both.
+	// device carries both and nobody chooses.
 	CHAR16 *PayloadFileNames[PAYLOAD_BINARY_COUNT];
+	CHAR16 *PayloadTitles[PAYLOAD_BINARY_COUNT];
+	// The volume each payload was found on, NULL when it is absent
+	EFI_HANDLE PayloadVolumes[PAYLOAD_BINARY_COUNT];
+	UINTN PayloadCount = 0;
+	UINTN PayloadIndex = PAYLOAD_BINARY_COUNT;
+
+	// One menu entry per payload found, then a restart
+	BOOT_MENU_ENTRY MenuEntries[PAYLOAD_BINARY_COUNT + 1];
+	UINTN MenuPayloads[PAYLOAD_BINARY_COUNT + 1];
+	UINTN MenuCount = 0;
+	UINTN MenuSelected = 0;
+	BOOT_MENU_POLICY MenuPolicy;
+	UINTN MenuTimeout;
 
 	UINTN PayloadFileBufferSize = 0;
 	VOID* PayloadFileBuffer = NULL;
@@ -867,6 +970,10 @@ EFI_STATUS EFIApp_Main(
 	PayloadFileNames[1] = LK_BINARY_NAME;
 	PayloadFileNames[2] = LK_ALT_BINARY_NAME;
 
+	PayloadTitles[0] = L"Windows on ARM";
+	PayloadTitles[1] = L"Android";
+	PayloadTitles[2] = L"Android";
+
 	SetMem(&PayloadSegment, sizeof(PayloadSegment), 0);
 
 	// Load payload
@@ -884,33 +991,87 @@ EFI_STATUS EFIApp_Main(
 		goto exit;
 	}
 
-	for (UINTN name_idx = 0; name_idx < PAYLOAD_BINARY_COUNT && PayloadFileBuffer == NULL; name_idx++)
+	// See which payloads are there before anything is read
+	for (UINTN name_idx = 0; name_idx < PAYLOAD_BINARY_COUNT; name_idx++)
 	{
+		PayloadVolumes[name_idx] = NULL;
+
 		for (UINTN index = 0; index < NumHandles; index++)
 		{
-			Status = ReadPayloadFromVolume(
-				SfsHandles[index],
-				PayloadFileNames[name_idx],
-				&PayloadFileBuffer,
-				&PayloadFileBufferSize
-			);
-
-			if (!EFI_ERROR(Status)) break;
-
-			// Present but unreadable: stop here and let the user see why,
-			// do not quietly boot something else instead.
-			PayloadFileBuffer = NULL;
-			if (Status != EFI_NOT_FOUND) goto exit;
+			if (VolumeHasFile(SfsHandles[index], PayloadFileNames[name_idx]))
+			{
+				PayloadVolumes[name_idx] = SfsHandles[index];
+				PayloadCount++;
+				if (PayloadIndex == PAYLOAD_BINARY_COUNT) PayloadIndex = name_idx;
+				break;
+			}
 		}
 	}
 
-	if (PayloadFileBuffer == NULL)
+	if (PayloadCount == 0)
 	{
 		Print(L"No payload image found. Looked for %s, %s and %s\n",
 			PayloadFileNames[0],
 			PayloadFileNames[1],
 			PayloadFileNames[2]);
 		Status = EFI_NOT_FOUND;
+		goto exit;
+	}
+
+	// Let the user choose when there is a choice, or when the BCD entry asks
+	ReadMenuOptions(BootAppParameters, &MenuPolicy, &MenuTimeout);
+
+	if (MenuPolicy == BootMenuAlways ||
+		(MenuPolicy == BootMenuAutomatic && PayloadCount > 1))
+	{
+		for (UINTN name_idx = 0; name_idx < PAYLOAD_BINARY_COUNT; name_idx++)
+		{
+			if (PayloadVolumes[name_idx] == NULL) continue;
+
+			MenuEntries[MenuCount].Title = PayloadTitles[name_idx];
+			MenuEntries[MenuCount].Detail = PayloadFileNames[name_idx];
+			MenuPayloads[MenuCount] = name_idx;
+			MenuCount++;
+		}
+
+		// Not "back to the boot manager": with a timeout of 0 and Boot Shim as
+		// its default, the boot manager would start Boot Shim again at once.
+		// A restart lets the boot manager see buttons held while it starts,
+		// which is how its FFU loader and Developer Menu are reached.
+		MenuEntries[MenuCount].Title = L"Restart";
+		MenuEntries[MenuCount].Detail = L"Reboot the phone";
+		MenuPayloads[MenuCount] = PAYLOAD_BINARY_COUNT;
+		MenuCount++;
+
+		// Without a usable display the first payload starts, as it always did
+		Status = BootMenuRun(MenuEntries, MenuCount, 0, MenuTimeout, &MenuSelected);
+		if (!EFI_ERROR(Status))
+		{
+			PayloadIndex = MenuPayloads[MenuSelected];
+		}
+
+		if (PayloadIndex == PAYLOAD_BINARY_COUNT)
+		{
+			gRT->ResetSystem(EfiResetCold, EFI_SUCCESS, 0, NULL);
+
+			// Should the firmware not restart, hand control back
+			gBS->FreePool(SfsHandles);
+			return EFI_SUCCESS;
+		}
+	}
+
+	// Present but unreadable: stop here and let the user see why, do not
+	// quietly boot something else instead.
+	Status = ReadPayloadFromVolume(
+		PayloadVolumes[PayloadIndex],
+		PayloadFileNames[PayloadIndex],
+		&PayloadFileBuffer,
+		&PayloadFileBufferSize
+	);
+
+	if (EFI_ERROR(Status))
+	{
+		PayloadFileBuffer = NULL;
 		goto exit;
 	}
 

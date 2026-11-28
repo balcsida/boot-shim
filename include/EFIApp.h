@@ -39,6 +39,8 @@
 #define BCD_OPTION_BOOT_MODE              0x25133701
 #define BCD_OPTION_ENABLE_SD_CARD_BOOT    0x26133701
 #define BCD_OPTION_USE_QUAD_CORE          0x26133702
+#define BCD_OPTION_BOOT_MENU_TIMEOUT      0x25133702
+#define BCD_OPTION_SHOW_BOOT_MENU         0x26133703
 
 // The LOAD segment of the payload that holds its entry point
 typedef struct _PAYLOAD_LOAD_SEGMENT {

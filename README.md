@@ -29,28 +29,52 @@ Boot Shim looks in the root of every volume the firmware can read, for these fil
 | `emmc_appsboot.mbn` | ELF32, ARM | Started directly in ARM32 |
 | `lk_s.elf` | ELF32, ARM | Started directly in ARM32 |
 
-A file found under an earlier name wins, whichever volume it is on. The ELF class
-of the file decides how it is started, not its name.
+The ELF class of the file decides how it is started, not its name.
+
+## Boot menu
+
+When more than one of these files is found, Boot Shim shows a menu sized for the
+screen, with one entry per file and a **Restart** entry. On phones:
+
+* **Volume up / down** moves the highlight.
+* **Any other button** (power, camera) starts the highlighted entry.
+* Without input, the first entry starts after 5 seconds. The first button press stops
+  the countdown.
+
+With a single file, nothing is shown and it starts straight away, as before. Without
+a usable display, the first file starts.
+
+**Restart** reboots the phone. Holding volume up or down while it starts again reaches
+the FFU loader or the Developer Menu, if the phone's BCD binds those buttons as the
+Lumia boot packages do. There is no entry back to the Windows Boot Manager: with
+Boot Shim as its default and no timeout, it would start Boot Shim again straight away.
+
+The Windows Boot Manager's own menu cannot be made larger: it draws a fixed 80x25
+text grid with at most 30 pixel high characters, which is about a millimetre per line
+on the 1440x2560 screen of a Lumia 950 or 950 XL.
 
 The payload has to be an executable ELF whose `LOAD` segment starts at the entry point
 and has the same physical and virtual address. That segment must lie below 4GB.
 
 ## Boot options
 
-When `UEFI.elf` is started, these options are read from the BCD entry of Boot Shim
-and passed on to the UEFI. They are optional.
+These options are read from the BCD entry of Boot Shim. They are all optional. The
+first three are passed on to the UEFI when `UEFI.elf` is started.
 
 | BCD element | Type | Default | Meaning |
 |---|---|---|---|
 | `custom:25133701` | integer | `0` | Boot mode: `0` PSCI, `1` MPPark, `2` MPPark EL2 |
 | `custom:26133701` | boolean | `on` | Enable SD card boot |
 | `custom:26133702` | boolean | `off` | Use the quad core configuration (for MPPark EL2) |
+| `custom:26133703` | boolean | not set | Boot menu: `on` always shows it, `off` never does. When not set, it shows when there is more than one file |
+| `custom:25133702` | integer | `5` | Seconds before the menu starts the highlighted entry; `0` waits for a button |
 
 For example, with the BCD store of the device mounted and `{id}` being the entry of Boot Shim:
 
 ```
 bcdedit /store BCD /set {id} custom:25133701 1
 bcdedit /store BCD /set {id} custom:26133701 on
+bcdedit /store BCD /set {id} custom:26133703 on
 ```
 
 ## Prerequisites
@@ -99,6 +123,8 @@ the default _Workloads_ screen. Visual Studio 2022 is the last version that offe
 
 * [imbushuo](https://github.com/imbushuo/boot-shim): Boot Shim itself
 * [gus33000](https://github.com/gus33000): boot options for newer UEFI releases
+* [Spleen](https://github.com/fcambus/spleen) by Frederic Cambus: the boot menu's font
+  (BSD 2-Clause, see `include/Font16x32.h`)
 * [Mainline4Lumia](https://github.com/Mainline4Lumia/boot-shim) and
   [sonic011gamer](https://github.com/sonic011gamer/boot-shim): ARM32 LK loading, which this branch
   offers next to the AArch64 path instead of replacing it

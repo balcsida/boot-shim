@@ -151,6 +151,8 @@
     <ClInclude Include="..\..\include\EFIApp.h" />
     <ClInclude Include="..\..\include\elf.h" />
     <ClInclude Include="..\..\include\lk.h" />
+    <ClInclude Include="..\..\include\Menu.h" />
+    <ClInclude Include="..\..\include\Font16x32.h" />
     <ClInclude Include="..\..\include\ntstatus.h" />
     <ClInclude Include="..\..\include\PCIe.h" />
     <ClInclude Include="..\..\include\ProcessorSupport.h" />
@@ -165,6 +167,7 @@
     <ClCompile Include="..\..\src\BlBootConfiguration.c" />
     <ClCompile Include="..\..\src\Context.c" />
     <ClCompile Include="..\..\src\EFIApp.c" />
+    <ClCompile Include="..\..\src\Menu.c" />
   </ItemGroup>
   <ItemGroup>
     <MASM Include="..\..\src\ARM\ProcessorSupport.asm" />
