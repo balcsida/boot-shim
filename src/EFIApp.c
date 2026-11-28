@@ -5,11 +5,108 @@
 #include "BlBootConfiguration.h"
 #include "application.h"
 
+// Moves the LOAD segment to the address it was linked for.
+// Boot services are gone by the time this runs.
+static VOID PlacePayload(
+	PAYLOAD_LOAD_SEGMENT* Segment
+)
+{
+	UINT32 PayloadAddress32 = (UINT32) Segment->Address;
+	UINT32 PayloadFileLength32 = (UINT32) Segment->FileLength;
+	UINT32 PayloadMemLength32 = (UINT32) Segment->MemLength;
+
+	SetMem(
+		(VOID*) PayloadAddress32,
+		PayloadMemLength32,
+		0xFF);
+
+	CopyMem(
+		(VOID*) PayloadAddress32,
+		Segment->Data,
+		PayloadFileLength32
+	);
+
+	// Whatever the file does not provide is zero-initialized data
+	if (PayloadMemLength32 > PayloadFileLength32)
+	{
+		SetMem(
+			(VOID*) (PayloadAddress32 + PayloadFileLength32),
+			PayloadMemLength32 - PayloadFileLength32,
+			0x00);
+	}
+}
+
+// TrustZone reads the EL1 parameter block during the switch SMC, so it can sit
+// anywhere below 4GB that the payload will not be copied over. The address all
+// earlier builds used is tried first.
+static EFI_STATUS AllocateEl1Param(
+	PAYLOAD_LOAD_SEGMENT* Segment,
+	EFI_PHYSICAL_ADDRESS* ParamAddress
+)
+{
+	EFI_STATUS Status;
+	EFI_PHYSICAL_ADDRESS Address = EL1_PARAM_PREFERRED_ADDR;
+	EFI_PHYSICAL_ADDRESS Rejected[EL1_PARAM_MAX_ATTEMPTS];
+	EFI_PHYSICAL_ADDRESS PayloadStart = Segment->Address;
+	EFI_PHYSICAL_ADDRESS PayloadEnd = Segment->Address + Segment->MemLength;
+	UINTN RejectedCount = 0;
+	BOOLEAN Found = FALSE;
+
+	Status = gBS->AllocatePages(
+		AllocateAddress,
+		EfiRuntimeServicesData,
+		1,
+		&Address
+	);
+
+	if (!EFI_ERROR(Status))
+	{
+		*ParamAddress = Address;
+		return EFI_SUCCESS;
+	}
+
+	Print(L"EL1 Param preferred address is taken (%r), looking for another page\n", Status);
+
+	while (RejectedCount < EL1_PARAM_MAX_ATTEMPTS)
+	{
+		Address = UINT32_MAX;
+		Status = gBS->AllocatePages(
+			AllocateMaxAddress,
+			EfiRuntimeServicesData,
+			1,
+			&Address
+		);
+
+		if (EFI_ERROR(Status)) break;
+
+		if (Address + EFI_PAGE_SIZE <= PayloadStart || Address >= PayloadEnd)
+		{
+			Found = TRUE;
+			break;
+		}
+
+		// Inside the payload's destination. Keep it allocated for now so the
+		// next attempt returns a different page.
+		Rejected[RejectedCount++] = Address;
+	}
+
+	for (UINTN index = 0; index < RejectedCount; index++)
+	{
+		gBS->FreePages(Rejected[index], 1);
+	}
+
+	if (!Found)
+	{
+		return EFI_ERROR(Status) ? Status : EFI_OUT_OF_RESOURCES;
+	}
+
+	*ParamAddress = Address;
+	return EFI_SUCCESS;
+}
+
 VOID JumpToAddressAArch64(
-	EFI_HANDLE ImageHandle, 
-	EFI_PHYSICAL_ADDRESS Address,
-	VOID* PayloadBuffer,
-	UINT64 PayloadLength
+	EFI_HANDLE ImageHandle,
+	PAYLOAD_LOAD_SEGMENT* Segment
 )
 {
 
@@ -19,18 +116,20 @@ VOID JumpToAddressAArch64(
 	UINTN MapKey = 0;
 	UINTN DesSize = 0;
 	UINT32 DesVersion = 0;
-	UINT32 PayloadAddress32 = (UINT32) Address;
-	UINT32 PayloadLength32 = (UINT32) PayloadLength;
 
-	EFI_PHYSICAL_ADDRESS DynamicEl1ParamAddress = 0xA0000000;
+	EFI_PHYSICAL_ADDRESS DynamicEl1ParamAddress = 0;
 	el1_system_param* DynamicEl1Param;
 
-	Status = gBS->AllocatePages(
-		AllocateAddress,
-		EfiRuntimeServicesData,
-		1,
+	Status = AllocateEl1Param(
+		Segment,
 		&DynamicEl1ParamAddress
 	);
+
+	if (EFI_ERROR(Status))
+	{
+		Print(L"EL1 Param allocation failed! \n");
+		return;
+	}
 
 	SetMem(
 		(VOID*) DynamicEl1ParamAddress,
@@ -38,29 +137,23 @@ VOID JumpToAddressAArch64(
 		0xFF
 	);
 
-	if (EFI_ERROR(Status))
-	{
-		Print(L"EL1 Param allocation failed! \n");
-		while (TRUE) { }
-	}
-
 	DynamicEl1Param = (VOID*) DynamicEl1ParamAddress;
 	DynamicEl1Param->el1_x0 = 0;
-	DynamicEl1Param->el1_elr = Address;
+	DynamicEl1Param->el1_elr = Segment->EntryPoint;
 
 	Print(L"EL1 Param set at 0x%llx \n", DynamicEl1ParamAddress);
 
 	gBS->GetMemoryMap(
-		&MemMapSize, 
-		MemMap, 
-		&MapKey, 
-		&DesSize, 
+		&MemMapSize,
+		MemMap,
+		&MapKey,
+		&DesSize,
 		&DesVersion
 	);
 
 	/* Shutdown */
 	Status = gBS->ExitBootServices(
-		ImageHandle, 
+		ImageHandle,
 		MapKey
 	);
 
@@ -71,16 +164,7 @@ VOID JumpToAddressAArch64(
 	}
 
 	/* Move LOAD section to actual location */
-	SetMem(
-		(VOID*)PayloadAddress32,
-		PayloadLength32,
-		0xFF);
-
-	CopyMem(
-		(VOID*)PayloadAddress32,
-		PayloadBuffer,
-		PayloadLength32
-	);
+	PlacePayload(Segment);
 
 	/* De-initialize */
 	ArmDeInitialize();
@@ -89,7 +173,7 @@ VOID JumpToAddressAArch64(
 	writel(0, GIC_DIST_CTRL);
 
 	/* SMC */
-	ArmCallSmcHardCoded();
+	ArmSwitchToAArch64((UINT32) DynamicEl1ParamAddress);
 
 	// You should not reach here
 	while (TRUE) { }
@@ -97,10 +181,7 @@ VOID JumpToAddressAArch64(
 
 VOID JumpToAddressAArch32(
 	EFI_HANDLE ImageHandle,
-	EFI_PHYSICAL_ADDRESS AArch32Address,
-	EFI_PHYSICAL_ADDRESS AArch64Address,
-	VOID* AArch64PayloadBuffer,
-	UINT64 AArch64PayloadLength
+	PAYLOAD_LOAD_SEGMENT* Segment
 )
 {
 
@@ -110,11 +191,9 @@ VOID JumpToAddressAArch32(
 	UINTN MapKey = 0;
 	UINTN DesSize = 0;
 	UINT32 DesVersion = 0;
-	UINT32 PayloadAddress32 = (UINT32) AArch64Address;
-	UINT32 PayloadLength32 = (UINT32) AArch64PayloadLength;
 
 	/* Entry */
-	VOID(*entry)() = (VOID*) AArch32Address;
+	VOID(*entry)() = (VOID*) (UINT32) Segment->EntryPoint;
 
 	Print(L"Exiting boot services... \n");
 
@@ -139,45 +218,66 @@ VOID JumpToAddressAArch32(
 	}
 
 	/* Move LOAD section to actual location */
-	SetMem(
-		(VOID*)PayloadAddress32,
-		PayloadLength32,
-		0xFF);
-
-	CopyMem(
-		(VOID*)PayloadAddress32,
-		AArch64PayloadBuffer,
-		PayloadLength32
-	);
+	PlacePayload(Segment);
 
 	/* De-initialize */
 	ArmDeInitialize();
-
-	/* Disable GIC */
-	writel(0, GIC_DIST_CTRL);
 
 	/* Lets go */
 	entry();
 
 }
 
-BOOLEAN CheckElf64Header(Elf64_Ehdr * bl_elf_hdr)
+// Warns when the entry point is not usable memory. Not fatal: the payload is
+// placed after boot services exit, so the allocation is only a probe.
+static VOID ProbeEntryPoint(
+	EFI_PHYSICAL_ADDRESS ElfEntryPoint
+)
 {
+	EFI_STATUS Status;
 
-	EFI_PHYSICAL_ADDRESS ElfEntryPoint;
-	EFI_STATUS Status = EFI_SUCCESS;
+	Status = gBS->AllocatePages(
+		AllocateAddress,
+		EfiLoaderCode,
+		1,
+		&ElfEntryPoint
+	);
 
-	if (bl_elf_hdr == NULL) return FALSE;
+	if (EFI_ERROR(Status))
+	{
+		Print(L"%EFail: Invalid entry point. Boot may fail!%N\n");
+	}
+	else
+	{
+		// Free page allocated
+		gBS->FreePages(
+			ElfEntryPoint,
+			1
+		);
+	}
+}
 
+static BOOLEAN CheckElfIdent(UINT8* Ident)
+{
 	// Sanity check: Signature
-	if (bl_elf_hdr->e_ident[EI_MAG0] != ELFMAG0 ||
-		bl_elf_hdr->e_ident[EI_MAG1] != ELFMAG1 ||
-		bl_elf_hdr->e_ident[EI_MAG2] != ELFMAG2 ||
-		bl_elf_hdr->e_ident[EI_MAG3] != ELFMAG3)
+	if (Ident[EI_MAG0] != ELFMAG0 ||
+		Ident[EI_MAG1] != ELFMAG1 ||
+		Ident[EI_MAG2] != ELFMAG2 ||
+		Ident[EI_MAG3] != ELFMAG3)
 	{
 		Print(L"Fail: Invalid ELF magic\n");
 		return FALSE;
 	}
+
+	return TRUE;
+}
+
+BOOLEAN CheckElf64Header(Elf64_Ehdr * bl_elf_hdr)
+{
+
+	if (bl_elf_hdr == NULL) return FALSE;
+
+	if (!CheckElfIdent(bl_elf_hdr->e_ident)) return FALSE;
 
 	// Sanity check: Architecture
 	if (bl_elf_hdr->e_machine != EM_AARCH64)
@@ -194,26 +294,7 @@ BOOLEAN CheckElf64Header(Elf64_Ehdr * bl_elf_hdr)
 	}
 
 	// Sanity check: entry point and size
-	ElfEntryPoint = bl_elf_hdr->e_entry;
-	Status = gBS->AllocatePages(
-		AllocateAddress, 
-		EfiLoaderCode, 
-		1, 
-		&ElfEntryPoint
-	);
-
-	if (EFI_ERROR(Status))
-	{
-		Print(L"%EFail: Invalid entry point. Boot may fail!%N\n");
-	}
-	else
-	{
-		// Free page allocated
-		gBS->FreePages(
-			ElfEntryPoint,
-			1
-		);
-	}
+	ProbeEntryPoint(bl_elf_hdr->e_entry);
 
 	// Sanity check: program header entries. At least one should present.
 	if (bl_elf_hdr->e_phnum < 1)
@@ -225,44 +306,385 @@ BOOLEAN CheckElf64Header(Elf64_Ehdr * bl_elf_hdr)
 	return TRUE;
 }
 
-// This is the actual entrypoint.
-// Application entrypoint (must be set to 'efi_main' for gnu-efi crt0 compatibility)
-EFI_STATUS efi_main(
-	EFI_HANDLE ImageHandle, 
-	EFI_SYSTEM_TABLE *SystemTable
-)
+BOOLEAN CheckElf32Header(Elf32_Ehdr * bl_elf_hdr)
 {
-	return EFIApp_Main(ImageHandle, SystemTable, NULL);
+
+	if (bl_elf_hdr == NULL) return FALSE;
+
+	if (!CheckElfIdent(bl_elf_hdr->e_ident)) return FALSE;
+
+	// Sanity check: Architecture
+	if (bl_elf_hdr->e_machine != EM_ARM)
+	{
+		Print(L"Fail: Not ARM architecture ELF32 file\n");
+		return FALSE;
+	}
+
+	// Sanity check: exec
+	if (bl_elf_hdr->e_type != ET_EXEC)
+	{
+		Print(L"Fail: Not EXEC ELF\n");
+		return FALSE;
+	}
+
+	// Sanity check: entry point and size
+	ProbeEntryPoint(bl_elf_hdr->e_entry);
+
+	// Sanity check: program header entries. At least one should present.
+	if (bl_elf_hdr->e_phnum < 1)
+	{
+		Print(L"Fail: Less than one program header entry found\n");
+		return FALSE;
+	}
+
+	return TRUE;
 }
 
-EFI_STATUS EFIApp_Main(
-	EFI_HANDLE ImageHandle,
-	EFI_SYSTEM_TABLE* SystemTable,
+// Checks one program header and fills in Segment if it is the LOAD segment
+// that holds the entry point.
+static BOOLEAN InspectProgramHeader(
+	UINTN Index,
+	UINT32 Type,
+	UINT64 PhysicalAddress,
+	UINT64 VirtualAddress,
+	UINT64 Offset,
+	UINT64 FileLength,
+	UINT64 MemLength,
+	VOID* FileBuffer,
+	UINTN FileBufferSize,
+	PAYLOAD_LOAD_SEGMENT* Segment
+)
+{
+	// Check if it is LOAD section
+	if (Type != PT_LOAD)
+	{
+		Print(L"Section %d skipped because it is not LOAD, it is 0x%x\n", Index, Type);
+		return FALSE;
+	}
+
+	// Sanity check: PA = VA, PA = entry_point, memory size = file size
+	if (PhysicalAddress != VirtualAddress)
+	{
+		Print(L"LOAD section %d skipped due to identity mapping vioaltion\n", Index);
+		return FALSE;
+	}
+
+	if (FileLength != MemLength)
+	{
+		Print(L"%ELOAD section %d size inconsistent; use with caution%N\n", Index);
+	}
+
+	if (PhysicalAddress != Segment->EntryPoint)
+	{
+		Print(L"LOAD section %d skipped due to entry point violation\n", Index);
+		return FALSE;
+	}
+
+	if (Offset == 0 || MemLength == 0 || FileLength > MemLength)
+	{
+		Print(L"LOAD section %d skipped because it is empty or malformed\n", Index);
+		return FALSE;
+	}
+
+	if (Offset > FileBufferSize || FileLength > FileBufferSize - Offset)
+	{
+		Print(L"LOAD section %d skipped because it lies outside the file\n", Index);
+		return FALSE;
+	}
+
+	Segment->Address = PhysicalAddress;
+	Segment->Data = (VOID*)(((UINTN) FileBuffer) + (UINTN) Offset);
+	Segment->Offset = Offset;
+	Segment->FileLength = FileLength;
+	Segment->MemLength = MemLength;
+
+	return TRUE;
+}
+
+static BOOLEAN FindLoadSegment64(
+	VOID* FileBuffer,
+	UINTN FileBufferSize,
+	PAYLOAD_LOAD_SEGMENT* Segment
+)
+{
+	Elf64_Ehdr* Ehdr = FileBuffer;
+	Elf64_Phdr* Phdr;
+
+	if (FileBufferSize < sizeof(Elf64_Ehdr) || !CheckElf64Header(Ehdr))
+	{
+		return FALSE;
+	}
+
+	// Check overlapping
+	if (Ehdr->e_phoff < sizeof(Elf64_Ehdr))
+	{
+		Print(L"ELF header has overlapping\n");
+		return FALSE;
+	}
+
+	if (Ehdr->e_phoff > FileBufferSize ||
+		(UINTN) Ehdr->e_phnum * sizeof(Elf64_Phdr) > FileBufferSize - Ehdr->e_phoff)
+	{
+		Print(L"ELF program headers lie outside the file\n");
+		return FALSE;
+	}
+
+	Segment->EntryPoint = Ehdr->e_entry;
+	Phdr = (VOID*)(((UINTN) FileBuffer) + (UINTN) Ehdr->e_phoff);
+
+	Print(L"%d sections will be inspected.\n", Ehdr->e_phnum);
+
+	// Determine LOAD section. Exit on the first result
+	for (UINTN ph_idx = 0; ph_idx < Ehdr->e_phnum; ph_idx++)
+	{
+		if (InspectProgramHeader(
+			ph_idx,
+			Phdr[ph_idx].p_type,
+			Phdr[ph_idx].p_paddr,
+			Phdr[ph_idx].p_vaddr,
+			Phdr[ph_idx].p_offset,
+			Phdr[ph_idx].p_filesz,
+			Phdr[ph_idx].p_memsz,
+			FileBuffer,
+			FileBufferSize,
+			Segment))
+		{
+			return TRUE;
+		}
+	}
+
+	return FALSE;
+}
+
+static BOOLEAN FindLoadSegment32(
+	VOID* FileBuffer,
+	UINTN FileBufferSize,
+	PAYLOAD_LOAD_SEGMENT* Segment
+)
+{
+	Elf32_Ehdr* Ehdr = FileBuffer;
+	Elf32_Phdr* Phdr;
+
+	if (FileBufferSize < sizeof(Elf32_Ehdr) || !CheckElf32Header(Ehdr))
+	{
+		return FALSE;
+	}
+
+	// Check overlapping
+	if (Ehdr->e_phoff < sizeof(Elf32_Ehdr))
+	{
+		Print(L"ELF header has overlapping\n");
+		return FALSE;
+	}
+
+	if (Ehdr->e_phoff > FileBufferSize ||
+		(UINTN) Ehdr->e_phnum * sizeof(Elf32_Phdr) > FileBufferSize - Ehdr->e_phoff)
+	{
+		Print(L"ELF program headers lie outside the file\n");
+		return FALSE;
+	}
+
+	Segment->EntryPoint = Ehdr->e_entry;
+	Phdr = (VOID*)(((UINTN) FileBuffer) + Ehdr->e_phoff);
+
+	Print(L"%d sections will be inspected.\n", Ehdr->e_phnum);
+
+	// Determine LOAD section. Exit on the first result
+	for (UINTN ph_idx = 0; ph_idx < Ehdr->e_phnum; ph_idx++)
+	{
+		if (InspectProgramHeader(
+			ph_idx,
+			Phdr[ph_idx].p_type,
+			Phdr[ph_idx].p_paddr,
+			Phdr[ph_idx].p_vaddr,
+			Phdr[ph_idx].p_offset,
+			Phdr[ph_idx].p_filesz,
+			Phdr[ph_idx].p_memsz,
+			FileBuffer,
+			FileBufferSize,
+			Segment))
+		{
+			return TRUE;
+		}
+	}
+
+	return FALSE;
+}
+
+// Reads a whole file from the root of one volume into a pool buffer.
+// EFI_NOT_FOUND means the volume simply does not have it.
+static EFI_STATUS ReadPayloadFromVolume(
+	EFI_HANDLE VolumeHandle,
+	CHAR16* PayloadFileName,
+	VOID** PayloadFileBuffer,
+	UINTN* PayloadFileBufferSize
+)
+{
+	EFI_STATUS Status;
+	EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *EfiSfsProtocol = NULL;
+	EFI_FILE_PROTOCOL *FileProtocol = NULL;
+	EFI_FILE_PROTOCOL *PayloadFileProtocol = NULL;
+	EFI_FILE_INFO *PayloadFileInformation = NULL;
+	UINTN PayloadFileInformationSize = 0;
+	VOID* Buffer = NULL;
+	UINTN BufferSize = 0;
+
+	Status = gBS->HandleProtocol(
+		VolumeHandle,
+		&gEfiSimpleFileSystemProtocolGuid,
+		(VOID**) &EfiSfsProtocol
+	);
+
+	if (EFI_ERROR(Status))
+	{
+		Print(L"Failed to invoke HandleProtocol.\n");
+		return EFI_NOT_FOUND;
+	}
+
+	Status = EfiSfsProtocol->OpenVolume(
+		EfiSfsProtocol,
+		&FileProtocol
+	);
+
+	if (EFI_ERROR(Status))
+	{
+		Print(L"Fail to get file protocol handle\n");
+		return EFI_NOT_FOUND;
+	}
+
+	Status = FileProtocol->Open(
+		FileProtocol,
+		&PayloadFileProtocol,
+		PayloadFileName,
+		EFI_FILE_MODE_READ,
+		EFI_FILE_READ_ONLY | EFI_FILE_HIDDEN | EFI_FILE_SYSTEM
+	);
+
+	if (EFI_ERROR(Status))
+	{
+		// Not on this volume
+		PayloadFileProtocol = NULL;
+		Status = EFI_NOT_FOUND;
+		goto local_cleanup;
+	}
+
+	// Read image
+	Print(L"Opened payload image %s\n", PayloadFileName);
+
+	Status = PayloadFileProtocol->GetInfo(
+		PayloadFileProtocol,
+		&gEfiFileInfoGuid,
+		&PayloadFileInformationSize,
+		(VOID *) PayloadFileInformation
+	);
+
+	if (Status == EFI_BUFFER_TOO_SMALL)
+	{
+		Status = gBS->AllocatePool(
+			EfiLoaderData,
+			PayloadFileInformationSize,
+			&PayloadFileInformation
+		);
+
+		if (EFI_ERROR(Status))
+		{
+			Print(L"Failed to allocate pool for file info: %r\n", Status);
+			PayloadFileInformation = NULL;
+			goto local_cleanup;
+		}
+
+		SetMem(
+			(VOID *) PayloadFileInformation,
+			PayloadFileInformationSize,
+			0xFF
+		);
+
+		Status = PayloadFileProtocol->GetInfo(
+			PayloadFileProtocol,
+			&gEfiFileInfoGuid,
+			&PayloadFileInformationSize,
+			(VOID *)PayloadFileInformation
+		);
+	}
+
+	if (EFI_ERROR(Status) || PayloadFileInformation == NULL)
+	{
+		Print(L"Failed to stat payload image: %r\n", Status);
+		if (!EFI_ERROR(Status)) Status = EFI_DEVICE_ERROR;
+		goto local_cleanup;
+	}
+
+	Print(L"Payload image size: 0x%llx\n", PayloadFileInformation->FileSize);
+	if (PayloadFileInformation->FileSize > UINT32_MAX)
+	{
+		Print(L"Payload image is too large\n");
+		Status = EFI_BAD_BUFFER_SIZE;
+		goto local_cleanup;
+	}
+
+	BufferSize = (UINTN) PayloadFileInformation->FileSize;
+
+	/* Allocate pool for reading file */
+	Status = gBS->AllocatePool(
+		EfiLoaderData,
+		BufferSize,
+		&Buffer
+	);
+
+	if (EFI_ERROR(Status))
+	{
+		Print(L"Failed to allocate pool for file: %r\n", Status);
+		Buffer = NULL;
+		goto local_cleanup;
+	}
+
+	SetMem(
+		Buffer,
+		BufferSize,
+		0xFF);
+
+	/* Read file */
+	Status = PayloadFileProtocol->Read(
+		PayloadFileProtocol,
+		&BufferSize,
+		Buffer
+	);
+
+	if (EFI_ERROR(Status))
+	{
+		Print(L"Failed to read file: %r\n", Status);
+		gBS->FreePool(Buffer);
+		goto local_cleanup;
+	}
+
+	Print(L"Payload loaded into memory at 0x%x.\n", Buffer);
+
+	*PayloadFileBuffer = Buffer;
+	*PayloadFileBufferSize = BufferSize;
+
+local_cleanup:
+	if (PayloadFileInformation != NULL)
+	{
+		gBS->FreePool((VOID *) PayloadFileInformation);
+	}
+
+	if (PayloadFileProtocol != NULL)
+	{
+		PayloadFileProtocol->Close(PayloadFileProtocol);
+	}
+
+	FileProtocol->Close(FileProtocol);
+
+	return Status;
+}
+
+// Fills in the environment block the AArch64 UEFI picks up, and brings up PCIe
+// for it.
+static EFI_STATUS PrepareUefiEnvironment(
 	PBOOT_APPLICATION_PARAMETER_BLOCK BootAppParameters
 )
 {
 	EFI_STATUS Status = EFI_SUCCESS;
-	
-	UINTN NumHandles = 0;
-	EFI_HANDLE *SfsHandles;
-
-	EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *EfiSfsProtocol;
-	EFI_FILE_PROTOCOL *FileProtocol;
-	EFI_FILE_PROTOCOL *PayloadFileProtocol;
-	CHAR16 *PayloadFileName = PAYLOAD_BINARY_NAME;
-
-	EFI_PHYSICAL_ADDRESS UefiEntryPoint = PAYLOAD_ENTRY_POINT_ADDR_INVALID;
-	EFI_PHYSICAL_ADDRESS LkEntryPoint = PAYLOAD_ENTRY_POINT_ADDR_INVALID;
-	UINTN PayloadFileBufferSize;
-	VOID* PayloadFileBuffer;
-	VOID* PayloadLoadSec;
-	EFI_FILE_INFO *PayloadFileInformation = NULL;
-	UINTN PayloadFileInformationSize = 0;
-
-	Elf64_Ehdr* PayloadElf64Ehdr = NULL;
-	Elf64_Phdr* PayloadElf64Phdr = NULL;
-	UINT64 PayloadSectionOffset = 0;
-	UINT64 PayloadLength = 0;
 
 	QCOM_PCIE_PROTOCOL *PCIExpressProtocol;
 
@@ -275,234 +697,6 @@ EFI_STATUS EFIApp_Main(
 	BL_LOADED_APPLICATION_ENTRY BlpApplicationEntry;
 	UINT64 BcdIntegerValue = 0;
 	BOOLEAN BcdBoolValue = FALSE;
-
-#if defined(_GNU_EFI)
-	InitializeLib(
-		ImageHandle, 
-		SystemTable
-	);
-#endif
-
-	// Load UEFI
-	Status = gBS->LocateHandleBuffer(
-		ByProtocol,
-		&gEfiSimpleFileSystemProtocolGuid,
-		NULL,
-		&NumHandles,
-		&SfsHandles
-	);
-
-	if (EFI_ERROR(Status))
-	{
-		Print(L"Fail to locate Simple File System Handles\n");
-		goto exit;
-	}
-
-	for (UINTN index = 0; index < NumHandles; index++)
-	{
-		Status = gBS->HandleProtocol(
-			SfsHandles[index],
-			&gEfiSimpleFileSystemProtocolGuid,
-			(VOID**) &EfiSfsProtocol
-		);
-
-		if (EFI_ERROR(Status))
-		{
-			Print(L"Failed to invoke HandleProtocol.\n");
-			continue;
-		}
-
-		Status = EfiSfsProtocol->OpenVolume(
-			EfiSfsProtocol,
-			&FileProtocol
-		);
-
-		if (EFI_ERROR(Status))
-		{
-			Print(L"Fail to get file protocol handle\n");
-			continue;
-		}
-
-		Status = FileProtocol->Open(
-			FileProtocol,
-			&PayloadFileProtocol,
-			PayloadFileName,
-			EFI_FILE_MODE_READ,
-			EFI_FILE_READ_ONLY | EFI_FILE_HIDDEN | EFI_FILE_SYSTEM
-		);
-
-		if (EFI_ERROR(Status))
-		{
-			Print(L"Failed to open payload image: %r\n", Status);
-			continue;
-		}
-
-		// Read image and parse ELF32 file
-		Print(L"Opened payload image\n");
-
-		Status = PayloadFileProtocol->GetInfo(
-			PayloadFileProtocol,
-			&gEfiFileInfoGuid,
-			&PayloadFileInformationSize,
-			(VOID *) PayloadFileInformation
-		);
-
-		if (Status == EFI_BUFFER_TOO_SMALL)
-		{
-			Status = gBS->AllocatePool(
-				EfiLoaderData, 
-				PayloadFileInformationSize, 
-				&PayloadFileInformation
-			);
-
-			if (EFI_ERROR(Status))
-			{
-				Print(L"Failed to allocate pool for file info: %r\n", Status);
-				goto local_cleanup;
-			}
-
-			SetMem(
-				(VOID *) PayloadFileInformation, 
-				PayloadFileInformationSize, 
-				0xFF
-			);
-
-			Status = PayloadFileProtocol->GetInfo(
-				PayloadFileProtocol,
-				&gEfiFileInfoGuid,
-				&PayloadFileInformationSize,
-				(VOID *)PayloadFileInformation
-			);
-		}
-
-		if (EFI_ERROR(Status))
-		{
-			Print(L"Failed to stat payload image: %r\n", Status);
-			goto local_cleanup;
-		}
-
-		Print(L"Payload image size: 0x%llx\n", PayloadFileInformation->FileSize);
-		if (PayloadFileInformation->FileSize > UINT32_MAX)
-		{
-			Print(L"Payload image is too large\n");
-			goto local_cleanup_free_info;
-		}
-
-		PayloadFileBufferSize = (UINTN) PayloadFileInformation->FileSize;
-
-		/* Allocate pool for reading file */
-		Status = gBS->AllocatePool(
-			EfiLoaderData, 
-			PayloadFileBufferSize, 
-			&PayloadFileBuffer
-		);
-
-		if (EFI_ERROR(Status))
-		{
-			Print(L"Failed to allocate pool for file: %r\n", Status);
-			goto local_cleanup_free_info;
-		}
-
-		SetMem(
-			PayloadFileBuffer,
-			PayloadFileBufferSize,
-			0xFF);
-
-		/* Read file */
-		Status = PayloadFileProtocol->Read(
-			PayloadFileProtocol,
-			&PayloadFileBufferSize,
-			PayloadFileBuffer
-		);
-
-		if (EFI_ERROR(Status))
-		{
-			Print(L"Failed to read file: %r\n", Status);
-			goto local_cleanup_file_pool;
-		}
-
-		Print(L"Payload loaded into memory at 0x%x.\n", PayloadFileBuffer);
-		break;
-	}
-
-	// Check UEFI file
-	if (PayloadFileBuffer == NULL) goto exit;
-	PayloadElf64Ehdr = PayloadFileBuffer;
-	if (!CheckElf64Header(PayloadElf64Ehdr))
-	{
-		Print(L"Cannot load this LK image\n");
-		goto local_cleanup_file_pool;
-	}
-
-	// Check overlapping
-	if (PayloadElf64Ehdr->e_phoff < sizeof(Elf32_Ehdr))
-	{
-		Print(L"ELF header has overlapping\n");
-		goto local_cleanup_file_pool;
-	}
-
-	Print(L"Proceeded to Payload load\n");
-	PayloadElf64Phdr = (VOID*)(((UINTN)PayloadFileBuffer) + PayloadElf64Ehdr->e_phoff);
-	UefiEntryPoint = PayloadElf64Ehdr->e_entry;
-
-	Print(L"%d sections will be inspected.\n", PayloadElf64Ehdr->e_phnum);
-
-	// Determine LOAD section
-	for (UINTN ph_idx = 0; ph_idx < PayloadElf64Ehdr->e_phnum; ph_idx++)
-	{
-		PayloadElf64Phdr = (VOID*)(((UINTN)PayloadElf64Phdr) + (ph_idx * sizeof(Elf64_Phdr)));
-
-		// Check if it is LOAD section
-		if (PayloadElf64Phdr->p_type != PT_LOAD)
-		{
-			Print(L"Section %d skipped because it is not LOAD, it is 0x%x\n", ph_idx, PayloadElf64Phdr->p_type);
-			continue;
-		}
-
-		// Sanity check: PA = VA, PA = entry_point, memory size = file size
-		if (PayloadElf64Phdr->p_paddr != PayloadElf64Phdr->p_vaddr)
-		{
-			Print(L"LOAD section %d skipped due to identity mapping vioaltion\n", ph_idx);
-			continue;
-		}
-
-		if (PayloadElf64Phdr->p_filesz != PayloadElf64Phdr->p_memsz)
-		{
-			Print(L"%ELOAD section %d size inconsistent; use with caution%N\n", ph_idx);
-		}
-
-		if (PayloadElf64Phdr->p_paddr != UefiEntryPoint)
-		{
-			Print(L"LOAD section %d skipped due to entry point violation\n", ph_idx);
-			continue;
-		}
-
-		PayloadSectionOffset = PayloadElf64Phdr->p_offset;
-		PayloadLength = PayloadElf64Phdr->p_memsz;
-
-		// Exit on the first result
-		break;
-	}
-
-	if (PayloadSectionOffset == 0 || PayloadLength == 0)
-	{
-		Print(L"Unable to find suitable LOAD section\n");
-		goto local_cleanup_file_pool;
-	}
-
-	Print(L"ELF entry point = 0x%llx\n", PayloadElf64Phdr->p_paddr);
-	Print(L"ELF offset = 0x%llx\n", PayloadSectionOffset);
-	Print(L"ELF length = 0x%llx\n", PayloadLength);
-
-	PayloadLoadSec = (VOID*)(((UINTN)PayloadFileBuffer) + PayloadSectionOffset);
-
-	// Ensure loader is not located too high
-	if (UefiEntryPoint > UINT32_MAX)
-	{
-		Print(L"Loader located too high\n");
-		Status = EFI_INVALID_PARAMETER;
-		goto local_cleanup_file_pool;
-	}
 
 	// Make sure PCIe is initialized
 	Status = gBS->LocateProtocol(
@@ -525,7 +719,7 @@ EFI_STATUS EFIApp_Main(
 	if (EFI_ERROR(Status))
 	{
 		Print(L"Time retrieval failed \n");
-		goto exit;
+		return Status;
 	}
 
 	VarSize = sizeof(PreloaderEnv.UefiDisplayInfo);
@@ -539,7 +733,7 @@ EFI_STATUS EFIApp_Main(
 	if (EFI_ERROR(Status))
 	{
 		Print(L"Variable retrieval failed \n");
-		goto exit;
+		return Status;
 	}
 
 	PreloaderEnv.BootMode = BOOT_MODE_PSCI;
@@ -553,7 +747,7 @@ EFI_STATUS EFIApp_Main(
 
 		// Boot mode
 		Status = BlGetBootOptionInteger(BlpApplicationEntry.BcdData,
-			0x25133701,
+			BCD_OPTION_BOOT_MODE,
 			(UINT64*)&BcdIntegerValue);
 		if (!EFI_ERROR(Status))
 		{
@@ -565,7 +759,7 @@ EFI_STATUS EFIApp_Main(
 
 		// Sd card support
 		Status = BlGetBootOptionBoolean(BlpApplicationEntry.BcdData,
-			0x26133701,
+			BCD_OPTION_ENABLE_SD_CARD_BOOT,
 			(BOOLEAN*)&BcdBoolValue);
 		if (!EFI_ERROR(Status))
 		{
@@ -574,7 +768,7 @@ EFI_STATUS EFIApp_Main(
 
 		// Force Quad Core for MPPARK EL2
 		Status = BlGetBootOptionBoolean(BlpApplicationEntry.BcdData,
-			0x26133702,
+			BCD_OPTION_USE_QUAD_CORE,
 			(BOOLEAN*)&BcdBoolValue);
 		if (!EFI_ERROR(Status))
 		{
@@ -586,14 +780,14 @@ EFI_STATUS EFIApp_Main(
 	PreloaderEnv.Crc32v2 = 0x0;
 
 	Status = gBS->CalculateCrc32(
-		&PreloaderEnv, 
+		&PreloaderEnv,
 		sizeof(PRELOADER_ENVIRONMENT_VERSION_1),
 		&PreloaderEnvCrc32
 	);
 	if (EFI_ERROR(Status))
 	{
 		Print(L"CRC32 calc failed \n");
-		goto exit;
+		return Status;
 	}
 	PreloaderEnv.Crc32 = PreloaderEnvCrc32;
 
@@ -605,7 +799,7 @@ EFI_STATUS EFIApp_Main(
 	if (EFI_ERROR(Status))
 	{
 		Print(L"CRC32v2 calc failed \n");
-		goto exit;
+		return Status;
 	}
 	PreloaderEnv.Crc32v2 = PreloaderEnvCrc32;
 
@@ -621,35 +815,188 @@ EFI_STATUS EFIApp_Main(
 	if (EFI_ERROR(Status))
 	{
 		Print(L"Page allocation failed \n");
-		goto exit;
+		return Status;
 	}
 
 	PreloaderEnvFinalDest = (VOID*)PreloaderEnvAddr;
 	CopyMem(PreloaderEnvFinalDest, &PreloaderEnv, sizeof(PreloaderEnv));
 
-	// Jump to LOAD section entry point and never returns
-	Print(L"\nJump to address 0x%llx. See you in AArch64...\n", LkEntryPoint);
-	JumpToAddressAArch64(
+	return EFI_SUCCESS;
+}
+
+// This is the actual entrypoint.
+// Application entrypoint (must be set to 'efi_main' for gnu-efi crt0 compatibility)
+EFI_STATUS efi_main(
+	EFI_HANDLE ImageHandle,
+	EFI_SYSTEM_TABLE *SystemTable
+)
+{
+	return EFIApp_Main(ImageHandle, SystemTable, NULL);
+}
+
+EFI_STATUS EFIApp_Main(
+	EFI_HANDLE ImageHandle,
+	EFI_SYSTEM_TABLE* SystemTable,
+	PBOOT_APPLICATION_PARAMETER_BLOCK BootAppParameters
+)
+{
+	EFI_STATUS Status = EFI_SUCCESS;
+
+	UINTN NumHandles = 0;
+	EFI_HANDLE *SfsHandles = NULL;
+
+	// Payloads in order of preference. The AArch64 UEFI wins over LK when a
+	// device carries both.
+	CHAR16 *PayloadFileNames[PAYLOAD_BINARY_COUNT];
+
+	UINTN PayloadFileBufferSize = 0;
+	VOID* PayloadFileBuffer = NULL;
+	UINT8* PayloadIdent;
+	BOOLEAN PayloadIsAArch64;
+
+	PAYLOAD_LOAD_SEGMENT PayloadSegment;
+
+#if defined(_GNU_EFI)
+	InitializeLib(
 		ImageHandle,
-		UefiEntryPoint,
-		PayloadLoadSec,
-		PayloadLength
+		SystemTable
 	);
+#endif
+
+	PayloadFileNames[0] = PAYLOAD_BINARY_NAME;
+	PayloadFileNames[1] = LK_BINARY_NAME;
+	PayloadFileNames[2] = LK_ALT_BINARY_NAME;
+
+	SetMem(&PayloadSegment, sizeof(PayloadSegment), 0);
+
+	// Load payload
+	Status = gBS->LocateHandleBuffer(
+		ByProtocol,
+		&gEfiSimpleFileSystemProtocolGuid,
+		NULL,
+		&NumHandles,
+		&SfsHandles
+	);
+
+	if (EFI_ERROR(Status))
+	{
+		Print(L"Fail to locate Simple File System Handles\n");
+		goto exit;
+	}
+
+	for (UINTN name_idx = 0; name_idx < PAYLOAD_BINARY_COUNT && PayloadFileBuffer == NULL; name_idx++)
+	{
+		for (UINTN index = 0; index < NumHandles; index++)
+		{
+			Status = ReadPayloadFromVolume(
+				SfsHandles[index],
+				PayloadFileNames[name_idx],
+				&PayloadFileBuffer,
+				&PayloadFileBufferSize
+			);
+
+			if (!EFI_ERROR(Status)) break;
+
+			// Present but unreadable: stop here and let the user see why,
+			// do not quietly boot something else instead.
+			PayloadFileBuffer = NULL;
+			if (Status != EFI_NOT_FOUND) goto exit;
+		}
+	}
+
+	if (PayloadFileBuffer == NULL)
+	{
+		Print(L"No payload image found. Looked for %s, %s and %s\n",
+			PayloadFileNames[0],
+			PayloadFileNames[1],
+			PayloadFileNames[2]);
+		Status = EFI_NOT_FOUND;
+		goto exit;
+	}
+
+	// The ELF class decides how the payload is entered
+	if (PayloadFileBufferSize < EI_NIDENT)
+	{
+		Print(L"Payload image is too small to be an ELF file\n");
+		Status = EFI_LOAD_ERROR;
+		goto local_cleanup_file_pool;
+	}
+
+	PayloadIdent = PayloadFileBuffer;
+	if (PayloadIdent[EI_CLASS] == ELFCLASS64)
+	{
+		PayloadIsAArch64 = TRUE;
+	}
+	else if (PayloadIdent[EI_CLASS] == ELFCLASS32)
+	{
+		PayloadIsAArch64 = FALSE;
+	}
+	else
+	{
+		Print(L"Fail: Neither an ELF32 nor an ELF64 file\n");
+		Status = EFI_LOAD_ERROR;
+		goto local_cleanup_file_pool;
+	}
+
+	Print(L"Proceeded to Payload load\n");
+
+	if (!(PayloadIsAArch64 ?
+		FindLoadSegment64(PayloadFileBuffer, PayloadFileBufferSize, &PayloadSegment) :
+		FindLoadSegment32(PayloadFileBuffer, PayloadFileBufferSize, &PayloadSegment)))
+	{
+		Print(L"Unable to find suitable LOAD section\n");
+		Status = EFI_LOAD_ERROR;
+		goto local_cleanup_file_pool;
+	}
+
+	Print(L"ELF entry point = 0x%llx\n", PayloadSegment.EntryPoint);
+	Print(L"ELF offset = 0x%llx\n", PayloadSegment.Offset);
+	Print(L"ELF length = 0x%llx\n", PayloadSegment.MemLength);
+
+	// Ensure loader is not located too high
+	if (PayloadSegment.Address > UINT32_MAX ||
+		PayloadSegment.MemLength > UINT32_MAX ||
+		PayloadSegment.Address + PayloadSegment.MemLength - 1 > UINT32_MAX)
+	{
+		Print(L"Loader located too high\n");
+		Status = EFI_INVALID_PARAMETER;
+		goto local_cleanup_file_pool;
+	}
+
+	if (PayloadIsAArch64)
+	{
+		Status = PrepareUefiEnvironment(BootAppParameters);
+		if (EFI_ERROR(Status)) goto exit;
+
+		// Jump to LOAD section entry point and never returns
+		Print(L"\nJump to address 0x%llx. See you in AArch64...\n", PayloadSegment.EntryPoint);
+		JumpToAddressAArch64(
+			ImageHandle,
+			&PayloadSegment
+		);
+	}
+	else
+	{
+		// Jump to LOAD section entry point and never returns
+		Print(L"\nJump to address 0x%llx. See you in LK...\n", PayloadSegment.EntryPoint);
+		JumpToAddressAArch32(
+			ImageHandle,
+			&PayloadSegment
+		);
+	}
+
+	// Only reached when the jump could not be made
+	Status = EFI_LOAD_ERROR;
 
 local_cleanup_file_pool:
 	gBS->FreePool(PayloadFileBuffer);
 
-local_cleanup_free_info:
-	gBS->FreePool((VOID *)PayloadFileInformation);
-
-local_cleanup:
-	Status = PayloadFileProtocol->Close(PayloadFileProtocol);
-	if (EFI_ERROR(Status))
+exit:
+	if (SfsHandles != NULL)
 	{
-		Print(L"Failed to close Payload image: %r\n", Status);
+		gBS->FreePool(SfsHandles);
 	}
 
-exit:
 	// If something fails, give 5 seconds to user inspect what happened
 	gBS->Stall(SECONDS_TO_MICROSECONDS(5));
 	return Status;

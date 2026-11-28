@@ -30,20 +30,37 @@
 
 #define GIC_DIST_CTRL               GIC_DIST_REG(0x000)
 
+// Where TrustZone is handed the EL1 entry state from. Any page below 4GB that
+// the payload does not cover works; this one is what all earlier builds used.
+#define EL1_PARAM_PREFERRED_ADDR    0xA0000000
+#define EL1_PARAM_MAX_ATTEMPTS      16
+
+// BCD options read from the boot entry of this application
+#define BCD_OPTION_BOOT_MODE              0x25133701
+#define BCD_OPTION_ENABLE_SD_CARD_BOOT    0x26133701
+#define BCD_OPTION_USE_QUAD_CORE          0x26133702
+
+// The LOAD segment of the payload that holds its entry point
+typedef struct _PAYLOAD_LOAD_SEGMENT {
+	EFI_PHYSICAL_ADDRESS EntryPoint;
+	EFI_PHYSICAL_ADDRESS Address;
+	VOID* Data;
+	UINT64 Offset;
+	UINT64 FileLength;
+	UINT64 MemLength;
+} PAYLOAD_LOAD_SEGMENT;
+
 BOOLEAN CheckElf64Header(Elf64_Ehdr * bl_elf_hdr);
+BOOLEAN CheckElf32Header(Elf32_Ehdr * bl_elf_hdr);
+
 VOID JumpToAddressAArch64(
 	EFI_HANDLE ImageHandle,
-	EFI_PHYSICAL_ADDRESS Address,
-	VOID* PayloadBuffer,
-	UINT64 PayloadLength
+	PAYLOAD_LOAD_SEGMENT* Segment
 );
 
 VOID JumpToAddressAArch32(
 	EFI_HANDLE ImageHandle,
-	EFI_PHYSICAL_ADDRESS AArch32Address,
-	EFI_PHYSICAL_ADDRESS AArch64Address,
-	VOID* AArch64PayloadBuffer,
-	UINT64 AArch64PayloadLength
+	PAYLOAD_LOAD_SEGMENT* Segment
 );
 
 #endif

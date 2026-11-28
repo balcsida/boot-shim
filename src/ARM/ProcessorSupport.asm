@@ -9,7 +9,7 @@ CACHE_LINE		EQU		64
 	AREA s_ArmDeInitialize, CODE, READONLY, ARM
 	EXPORT ArmDeInitialize
 	EXPORT ArmCleanInvalidateCacheRange
-	EXPORT ArmCallSmcHardCoded
+	EXPORT ArmSwitchToAArch64
 	EXPORT ArmReadCntFrq
 
 ArmDeInitialize
@@ -112,14 +112,16 @@ ArmCleanInvalidateCacheRange0
 
 	bx		lr
 
-ArmCallSmcHardCoded
+ArmSwitchToAArch64
+    ; r0 = physical address of the el1_system_param block
+    mov     r2, r0
+
     ; Load the SMC arguments values into the appropriate registers
     ldr     r7, =0
     ldr     r6, =0
     ldr     r5, =0
     ldr     r4, =0
     ldr     r3, =0x50
-    ldr     r2, =0xA0000000
     ldr     r1, =0x12
     ldr     r0, =0x0200010f
 

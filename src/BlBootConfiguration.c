@@ -3,7 +3,7 @@
 
 #include "application.h"
 
-EFI_STATUS MiscGetBootOption(
+PBL_BCD_OPTION MiscGetBootOption(
 	_In_ PBL_BCD_OPTION List,
 	_In_ ULONG Type)
 {
@@ -13,7 +13,7 @@ EFI_STATUS MiscGetBootOption(
 	/* No options, bail out */
 	if (!List)
 	{
-		return EFI_SUCCESS;
+		return NULL;
 	}
 
 	/* Loop while we find an option */
