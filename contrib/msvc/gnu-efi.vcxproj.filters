@@ -95,6 +95,12 @@
     <ClCompile Include="..\..\gnu-efi\lib\error.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\gnu-efi\lib\exit.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\gnu-efi\lib\va_print.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\gnu-efi\lib\arm\math.c">
       <Filter>Source Files\arm</Filter>
     </ClCompile>
