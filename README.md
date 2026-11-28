@@ -38,8 +38,8 @@ screen, with one entry per file and a **Restart** entry. On phones:
 
 * **Volume up / down** moves the highlight.
 * **Any other button** (power, camera) starts the highlighted entry.
-* Without input, the first entry starts after 5 seconds. The first button press stops
-  the countdown.
+* Without input, the highlighted entry starts after 5 seconds. Moving starts the
+  countdown over.
 
 With a single file, nothing is shown and it starts straight away, as before. Without
 a usable display, the first file starts.

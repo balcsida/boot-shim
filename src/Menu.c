@@ -556,14 +556,16 @@ EFI_STATUS BootMenuRun(
 	{
 		if (ReadKey(&Input, &Key))
 		{
-			if (IsCounting)
-			{
-				IsCounting = FALSE;
-				DrawCountdown(&Screen, 0, FALSE);
-			}
-
 			if (Key.ScanCode == SCAN_UP || Key.ScanCode == SCAN_DOWN)
 			{
+				// Start the countdown over rather than stopping it
+				if (IsCounting)
+				{
+					Polls = 0;
+					SecondsLeft = TimeoutSeconds;
+					DrawCountdown(&Screen, SecondsLeft, TRUE);
+				}
+
 				UINTN Previous = Current;
 
 				if (Key.ScanCode == SCAN_UP)

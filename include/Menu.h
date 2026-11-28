@@ -23,8 +23,9 @@ typedef struct _BOOT_MENU_ENTRY {
 // The buttons arrive the way the Windows Boot Manager expects them from phone
 // firmware: volume up and down as the up and down arrows. Any other button
 // starts the highlighted entry. Without input, the highlighted entry starts
-// after TimeoutSeconds; 0 waits for a button, and the first button press stops
-// the countdown.
+// after TimeoutSeconds, and moving starts the countdown over; 0 waits for a
+// button. The countdown never stops for good, so the menu cannot get stuck on
+// a phone whose firmware reports only the volume buttons.
 //
 // Returns EFI_UNSUPPORTED when the firmware offers no usable display, and
 // leaves the choice to the caller.
