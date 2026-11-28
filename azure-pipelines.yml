@@ -19,6 +19,7 @@ steps:
     solution: '$(solution)'
     platform: '$(buildPlatform)'
     configuration: '$(buildConfiguration)'
+    msbuildArgs: '/p:BootShimSignCertSha1=5d7630097be5bdb731fc40cd4998b69914d82ead'
 
 - task: PublishBuildArtifacts@1
   displayName: Publish build artifacts
