@@ -34,7 +34,8 @@ The ELF class of the file decides how it is started, not its name.
 ## Boot menu
 
 When more than one of these files is found, Boot Shim shows a menu sized for the
-screen, with one entry per file and a **Restart** entry. On phones:
+screen, with one entry per file, a **Developer Menu** entry when it is set up (see
+below), and a **Restart** entry. On phones:
 
 * **Volume up / down** moves the highlight.
 * **Any other button** (power, camera) starts the highlighted entry.
@@ -44,10 +45,27 @@ screen, with one entry per file and a **Restart** entry. On phones:
 With a single file, nothing is shown and it starts straight away, as before. Without
 a usable display, the first file starts.
 
-**Restart** reboots the phone. Holding volume up or down while it starts again reaches
-the FFU loader or the Developer Menu, if the phone's BCD binds those buttons as the
-Lumia boot packages do. There is no entry back to the Windows Boot Manager: with
-Boot Shim as its default and no timeout, it would start Boot Shim again straight away.
+**Restart** reboots the phone. There is no plain "back to the Windows Boot Manager"
+entry: with Boot Shim as its default and no timeout, it would start Boot Shim again
+straight away.
+
+### Developer Menu
+
+The phone's Developer Menu (`developermenu.efi`: mass storage, flashing, reset) is a
+Windows boot application that only the Windows Boot Manager can start. Boot Shim's
+**Developer Menu** entry therefore returns to the boot manager and asks it to start
+the entries in the `recoverysequence` of Boot Shim's own BCD entry. Point that at the
+boot manager's Developer Menu entry, and keep the boot manager from starting it on
+its own after a failure:
+
+```
+bcdedit /store BCD /set {id} recoverysequence {developer-menu-id}
+bcdedit /store BCD /set {id} recoveryenabled no
+```
+
+The entry only appears when `recoverysequence` is set. The boot manager starts the
+sequence when asked this way whatever `recoveryenabled` says; this was read from the
+ARM32 boot managers of Windows 10 Mobile 10.0.10573 and 10.0.15054.
 
 The Windows Boot Manager's own menu cannot be made larger: it draws a fixed 80x25
 text grid with at most 30 pixel high characters, which is about a millimetre per line

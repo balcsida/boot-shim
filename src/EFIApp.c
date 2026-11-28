@@ -876,11 +876,14 @@ typedef enum _BOOT_MENU_POLICY {
 	BootMenuNever
 } BOOT_MENU_POLICY;
 
-// Reads the boot menu options from the BCD entry of this application
+// Reads the boot menu options from the BCD entry of this application.
+// HasRecoverySequence tells whether the boot manager has something to start
+// when Boot Shim hands back to it (see StartRecoverySequence).
 static VOID ReadMenuOptions(
 	PBOOT_APPLICATION_PARAMETER_BLOCK BootAppParameters,
 	BOOT_MENU_POLICY* Policy,
-	UINTN* TimeoutSeconds
+	UINTN* TimeoutSeconds,
+	BOOLEAN* HasRecoverySequence
 )
 {
 	EFI_STATUS Status;
@@ -890,11 +893,15 @@ static VOID ReadMenuOptions(
 
 	*Policy = BootMenuAutomatic;
 	*TimeoutSeconds = BOOT_MENU_DEFAULT_TIMEOUT;
+	*HasRecoverySequence = FALSE;
 
 	if (BootAppParameters == NULL) return;
 
 	BlGetLoadedApplicationEntry(BootAppParameters,
 		&BlpApplicationEntry);
+
+	*HasRecoverySequence = BlBootOptionExists(BlpApplicationEntry.BcdData,
+		BCD_OPTION_RECOVERY_SEQUENCE);
 
 	Status = BlGetBootOptionBoolean(BlpApplicationEntry.BcdData,
 		BCD_OPTION_SHOW_BOOT_MENU,
@@ -912,6 +919,33 @@ static VOID ReadMenuOptions(
 	{
 		*TimeoutSeconds = (UINTN)BcdIntegerValue;
 	}
+}
+
+// Asks the Windows Boot Manager, once Boot Shim returns, to start the entries
+// listed in the recoverysequence of Boot Shim's BCD entry. Pointing that at
+// the boot manager's own Developer Menu entry is how the menu reaches it:
+// developermenu.efi is a Windows boot application only the boot manager can
+// start.
+static VOID StartRecoverySequence(
+	PBOOT_APPLICATION_PARAMETER_BLOCK BootAppParameters
+)
+{
+	PBL_RETURN_ARGUMENTS ReturnArguments;
+
+	// The boot manager places them inside the block it describes with Size
+	if (BootAppParameters->ReturnArgumentsOffset == 0 ||
+		BootAppParameters->Size < sizeof(BL_RETURN_ARGUMENTS) ||
+		BootAppParameters->ReturnArgumentsOffset > BootAppParameters->Size - sizeof(BL_RETURN_ARGUMENTS))
+	{
+		return;
+	}
+
+	ReturnArguments = (PBL_RETURN_ARGUMENTS)((UINTN)BootAppParameters +
+		BootAppParameters->ReturnArgumentsOffset);
+
+	ReturnArguments->Version = BL_RETURN_ARGUMENTS_VERSION;
+	ReturnArguments->Status = 0;
+	ReturnArguments->Flags |= BL_RETURN_ARGUMENTS_START_RECOVERY_FLAG;
 }
 
 // This is the actual entrypoint.
@@ -944,13 +978,14 @@ EFI_STATUS EFIApp_Main(
 	UINTN PayloadCount = 0;
 	UINTN PayloadIndex = PAYLOAD_BINARY_COUNT;
 
-	// One menu entry per payload found, then a restart
-	BOOT_MENU_ENTRY MenuEntries[PAYLOAD_BINARY_COUNT + 1];
-	UINTN MenuPayloads[PAYLOAD_BINARY_COUNT + 1];
+	// One menu entry per payload found, then the Developer Menu and a restart
+	BOOT_MENU_ENTRY MenuEntries[PAYLOAD_BINARY_COUNT + 2];
+	UINTN MenuPayloads[PAYLOAD_BINARY_COUNT + 2];
 	UINTN MenuCount = 0;
 	UINTN MenuSelected = 0;
 	BOOT_MENU_POLICY MenuPolicy;
 	UINTN MenuTimeout;
+	BOOLEAN HasRecoverySequence;
 
 	UINTN PayloadFileBufferSize = 0;
 	VOID* PayloadFileBuffer = NULL;
@@ -1019,7 +1054,7 @@ EFI_STATUS EFIApp_Main(
 	}
 
 	// Let the user choose when there is a choice, or when the BCD entry asks
-	ReadMenuOptions(BootAppParameters, &MenuPolicy, &MenuTimeout);
+	ReadMenuOptions(BootAppParameters, &MenuPolicy, &MenuTimeout, &HasRecoverySequence);
 
 	if (MenuPolicy == BootMenuAlways ||
 		(MenuPolicy == BootMenuAutomatic && PayloadCount > 1))
@@ -1031,6 +1066,15 @@ EFI_STATUS EFIApp_Main(
 			MenuEntries[MenuCount].Title = PayloadTitles[name_idx];
 			MenuEntries[MenuCount].Detail = PayloadFileNames[name_idx];
 			MenuPayloads[MenuCount] = name_idx;
+			MenuCount++;
+		}
+
+		// Only offered when the BCD entry says what the boot manager should start
+		if (HasRecoverySequence)
+		{
+			MenuEntries[MenuCount].Title = L"Developer Menu";
+			MenuEntries[MenuCount].Detail = L"Mass storage, flashing, reset";
+			MenuPayloads[MenuCount] = PAYLOAD_BINARY_COUNT + 1;
 			MenuCount++;
 		}
 
@@ -1048,6 +1092,13 @@ EFI_STATUS EFIApp_Main(
 		if (!EFI_ERROR(Status))
 		{
 			PayloadIndex = MenuPayloads[MenuSelected];
+		}
+
+		if (PayloadIndex == PAYLOAD_BINARY_COUNT + 1)
+		{
+			StartRecoverySequence(BootAppParameters);
+			gBS->FreePool(SfsHandles);
+			return EFI_SUCCESS;
 		}
 
 		if (PayloadIndex == PAYLOAD_BINARY_COUNT)

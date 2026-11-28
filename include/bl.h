@@ -22,6 +22,12 @@
 
 #define BL_RETURN_ARGUMENTS_NO_PAE_FLAG                 0x40
 
+// Makes the Windows Boot Manager start the recoverysequence of the returning
+// application's BCD entry, without consulting recoveryenabled. Seen in the
+// ARM32 boot managers of Windows 10 Mobile 10.0.10573 and 10.0.15054
+// (BmpTransferExecution / BmpLaunchBootEntry); the official name is unknown.
+#define BL_RETURN_ARGUMENTS_START_RECOVERY_FLAG         0x04
+
 #define BL_APPLICATION_ENTRY_FLAG_NO_GUID               0x01
 #define BL_APPLICATION_ENTRY_BCD_OPTIONS_INTERNAL       0x02
 #define BL_APPLICATION_ENTRY_WINLOAD                    0x04
@@ -439,6 +445,17 @@ typedef struct _BL_MEMORY_DESCRIPTOR
 	unsigned long Flags;
 	BL_MEMORY_TYPE Type;
 } BL_MEMORY_DESCRIPTOR, *PBL_MEMORY_DESCRIPTOR;
+
+// What a boot application hands back to the boot manager. The boot manager
+// copies 0x1C bytes, so the two 64 bit fields are unaligned in the original.
+typedef struct _BL_RETURN_ARGUMENTS
+{
+	unsigned long Version;
+	long Status;
+	unsigned long Flags;
+	unsigned long DataSize[2];
+	unsigned long DataPage[2];
+} BL_RETURN_ARGUMENTS, *PBL_RETURN_ARGUMENTS;
 
 typedef struct _BL_BCD_OPTION
 {

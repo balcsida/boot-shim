@@ -35,6 +35,11 @@ EFI_STATUS BlGetBootOptionInteger(
 	UINT64* Value
 );
 
+BOOLEAN BlBootOptionExists(
+	PBL_BCD_OPTION List,
+	ULONG Type
+);
+
 EFI_STATUS BlGetLoadedApplicationEntry(
 	PBOOT_APPLICATION_PARAMETER_BLOCK BootAppParameters, 
 	PBL_LOADED_APPLICATION_ENTRY BlpApplicationEntry

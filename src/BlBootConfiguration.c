@@ -52,6 +52,13 @@ PBL_BCD_OPTION MiscGetBootOption(
 	return FoundOption;
 }
 
+BOOLEAN BlBootOptionExists(
+	_In_ PBL_BCD_OPTION List,
+	_In_ ULONG Type)
+{
+	return MiscGetBootOption(List, Type) != NULL;
+}
+
 EFI_STATUS BlGetLoadedApplicationEntry(
 	_In_ PBOOT_APPLICATION_PARAMETER_BLOCK BootAppParameters,
 	_Out_ PBL_LOADED_APPLICATION_ENTRY BlpApplicationEntry)

@@ -41,6 +41,8 @@
 #define BCD_OPTION_USE_QUAD_CORE          0x26133702
 #define BCD_OPTION_BOOT_MENU_TIMEOUT      0x25133702
 #define BCD_OPTION_SHOW_BOOT_MENU         0x26133703
+// Standard element: the entries the boot manager starts when asked to recover
+#define BCD_OPTION_RECOVERY_SEQUENCE      0x14000008
 
 // The LOAD segment of the payload that holds its entry point
 typedef struct _PAYLOAD_LOAD_SEGMENT {
