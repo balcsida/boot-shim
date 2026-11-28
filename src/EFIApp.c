@@ -5,6 +5,7 @@
 #include "BlBootConfiguration.h"
 #include "application.h"
 #include "Menu.h"
+#include "Charge.h"
 
 // Moves the LOAD segment to the address it was linked for.
 // Boot services are gone by the time this runs.
@@ -921,6 +922,29 @@ static VOID ReadMenuOptions(
 	}
 }
 
+// Charge mode is on unless the BCD entry of this application turns it off
+static BOOLEAN ChargeModeAllowed(
+	PBOOT_APPLICATION_PARAMETER_BLOCK BootAppParameters
+)
+{
+	BL_LOADED_APPLICATION_ENTRY BlpApplicationEntry;
+	BOOLEAN BcdBoolValue = TRUE;
+
+	if (BootAppParameters == NULL) return TRUE;
+
+	BlGetLoadedApplicationEntry(BootAppParameters,
+		&BlpApplicationEntry);
+
+	if (EFI_ERROR(BlGetBootOptionBoolean(BlpApplicationEntry.BcdData,
+		BCD_OPTION_CHARGE_MODE,
+		(BOOLEAN*)&BcdBoolValue)))
+	{
+		return TRUE;
+	}
+
+	return BcdBoolValue;
+}
+
 // Asks the Windows Boot Manager, once Boot Shim returns, to start the entries
 // listed in the recoverysequence of Boot Shim's BCD entry. Pointing that at
 // the boot manager's own Developer Menu entry is how the menu reaches it:
@@ -1010,6 +1034,18 @@ EFI_STATUS EFIApp_Main(
 	PayloadTitles[2] = L"Android";
 
 	SetMem(&PayloadSegment, sizeof(PayloadSegment), 0);
+
+	// Switched on by its charger, the phone shows its battery level instead of
+	// booting, until the user asks for the boot to go on
+	if (ChargeModeAllowed(BootAppParameters))
+	{
+		CHARGE_BATTERY Battery;
+
+		if (ChargeModeDetect(&Battery))
+		{
+			ChargeModeRun(&Battery);
+		}
+	}
 
 	// Load payload
 	Status = gBS->LocateHandleBuffer(

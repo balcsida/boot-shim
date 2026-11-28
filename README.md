@@ -74,6 +74,30 @@ on the 1440x2560 screen of a Lumia 950 or 950 XL.
 The payload has to be an executable ELF whose `LOAD` segment starts at the entry point
 and has the same physical and virtual address. That segment must lie below 4GB.
 
+## Charge-only mode
+
+When Boot Shim starts while the battery is charging, for example because plugging in
+the charger switched the phone on, it shows the battery level instead of booting:
+
+* The level is shown large and dim, and moves to a new spot every time it appears,
+  so the OLED panel does not wear in one place.
+* The screen turns off after 10 seconds. **Any button** shows the level again.
+* **Volume up or down**, or **holding power** for 2 seconds, goes on with the boot
+  (the menu or the payload, as usual).
+* **Unplugging the charger** switches the phone off, once the battery has been
+  running it for 10 seconds.
+
+The firmware cannot tell Boot Shim why the phone was switched on, so a phone that is
+switched on or restarted while on a charger or a PC also starts in this mode; press a
+volume button to go on. A full battery draws almost no current and does not count as
+charging. `custom:26133704 off` turns the mode off.
+
+It uses the battery charging and display power interfaces of Windows 10 Mobile's
+firmware, the ones the phone's own boot applications use. Boot Shim only calls them
+after checking against the firmware's memory map that they point into firmware code;
+otherwise it boots as usual. While the protocol is there, one line about the battery
+is printed during boot.
+
 ## Boot options
 
 These options are read from the BCD entry of Boot Shim. They are all optional. The
@@ -86,6 +110,7 @@ first three are passed on to the UEFI when `UEFI.elf` is started.
 | `custom:26133702` | boolean | `off` | Use the quad core configuration (for MPPark EL2) |
 | `custom:26133703` | boolean | not set | Boot menu: `on` always shows it, `off` never does. When not set, it shows when there is more than one file |
 | `custom:25133702` | integer | `5` | Seconds before the menu starts the highlighted entry; `0` waits for a button |
+| `custom:26133704` | boolean | `on` | Charge-only mode: `off` never shows the battery level, even while charging |
 
 For example, with the BCD store of the device mounted and `{id}` being the entry of Boot Shim:
 

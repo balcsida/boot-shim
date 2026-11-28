@@ -152,6 +152,8 @@
     <ClInclude Include="..\..\include\elf.h" />
     <ClInclude Include="..\..\include\lk.h" />
     <ClInclude Include="..\..\include\Menu.h" />
+    <ClInclude Include="..\..\include\Screen.h" />
+    <ClInclude Include="..\..\include\Charge.h" />
     <ClInclude Include="..\..\include\Font16x32.h" />
     <ClInclude Include="..\..\include\ntstatus.h" />
     <ClInclude Include="..\..\include\PCIe.h" />
@@ -168,6 +170,8 @@
     <ClCompile Include="..\..\src\Context.c" />
     <ClCompile Include="..\..\src\EFIApp.c" />
     <ClCompile Include="..\..\src\Menu.c" />
+    <ClCompile Include="..\..\src\Screen.c" />
+    <ClCompile Include="..\..\src\Charge.c" />
   </ItemGroup>
   <ItemGroup>
     <MASM Include="..\..\src\ARM\ProcessorSupport.asm" />
