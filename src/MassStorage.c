@@ -5,10 +5,10 @@
 #include "Charge.h"
 #include "Log.h"
 
-// The first builds offer the eMMC read-only: the PC can read every partition,
-// but it is told the disk is write protected and writes are refused. Set to 1
-// once reading has been tried on a phone.
-#define MASS_STORAGE_WRITABLE       0
+// The PC can read and write every partition of the eMMC, as with the Developer
+// Menu's mass storage. Set to 0 to offer it read-only: the PC is then told the
+// disk is write protected and writes are refused.
+#define MASS_STORAGE_WRITABLE       1
 
 // Endpoints as in Microsoft's descriptors: bulk OUT is 1, bulk IN is 2
 #define UMS_ENDPOINT_CONTROL        0
@@ -2109,6 +2109,14 @@ Leave:
 
 	gRT->ResetSystem(EfiResetCold, EFI_SUCCESS, 0, NULL);
 
-	// The firmware did not restart: back to the menu
+	// The firmware did not restart. After the PC wrote to the disk, what the
+	// firmware has cached of it can be out of date, and going on could load old
+	// files or write over new ones: stay on "Restarting" until power is held.
+	if (Ums->BytesWritten != 0)
+	{
+		for (;;) gBS->Stall(1000000);
+	}
+
+	// Back to the menu
 	gBS->FreePool(Ums);
 }

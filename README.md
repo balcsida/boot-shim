@@ -130,9 +130,11 @@ one.
   changed after that.
 
 The disk is the one the volume Boot Shim was started from is a partition of; Microsoft's
-takes the first disk the firmware lists, which is only a fallback here. Writing is off
-in this build (the PC sees a write-protected disk) until reading has been tried on a
-phone; `MASS_STORAGE_WRITABLE` in `src/MassStorage.c` turns it on.
+takes the first disk the firmware lists, which is only a fallback here. The PC can write
+to it too, as with the Developer Menu's, so the same care applies: a wrong write to the
+partitions the phone starts from can leave it unable to boot. Setting
+`MASS_STORAGE_WRITABLE` in `src/MassStorage.c` to 0 offers the disk read-only (the PC
+then sees it write protected).
 
 The entry only shows when the firmware has the USB function protocol
 (`EFI_USBFN_IO_PROTOCOL`, revision 1.1 or later) and its functions point into firmware
