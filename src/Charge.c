@@ -1,6 +1,7 @@
 #include "Charge.h"
 #include "Screen.h"
 #include "Log.h"
+#include "PowerOn.h"
 
 // The power button. UEFI's SCAN_SUSPEND; gnu-efi does not define it. The
 // Windows boot library turns this scan code into its own power key.
@@ -134,6 +135,32 @@ static EFI_STATUS ReadBattery(CHARGE_BATTERY* Battery)
 	return EFI_SUCCESS;
 }
 
+// Switched on with the power button, or restarted, the phone boots as usual
+// even on a charger or a PC. Where the PMIC cannot be asked, charging alone
+// decides, as before.
+static BOOLEAN SwitchedOnByCharger(VOID)
+{
+	UINT32 Registers = 0;
+
+	switch (PowerOnReason(&Registers))
+	{
+	case PowerOnCharger:
+		LogPrint(L"Charge mode: switched on by the charger (PMIC 0x%x)\n", (UINTN) Registers);
+		return TRUE;
+	case PowerOnButton:
+		LogPrint(L"Charge mode: switched on with the power button (PMIC 0x%x), skipped\n", (UINTN) Registers);
+		return FALSE;
+	case PowerOnRestart:
+		LogPrint(L"Charge mode: restarted (PMIC 0x%x), skipped\n", (UINTN) Registers);
+		return FALSE;
+	case PowerOnOther:
+		LogPrint(L"Charge mode: not switched on by a charger (PMIC 0x%x), skipped\n", (UINTN) Registers);
+		return FALSE;
+	default:
+		return TRUE;
+	}
+}
+
 BOOLEAN ChargeModeDetect(CHARGE_BATTERY* Battery)
 {
 	EFI_STATUS Status;
@@ -161,7 +188,7 @@ BOOLEAN ChargeModeDetect(CHARGE_BATTERY* Battery)
 
 	LogPrint(L"Charge mode: battery %d%%, %d mA\n", Battery->StateOfCharge, Battery->CurrentIntoBattery);
 
-	return Battery->CurrentIntoBattery > CHARGE_CHARGING_MA;
+	return Battery->CurrentIntoBattery > CHARGE_CHARGING_MA && SwitchedOnByCharger();
 }
 
 static VOID OpenDisplayPower(CHARGE_UI* Ui)

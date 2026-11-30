@@ -5,11 +5,13 @@
 #include <efi.h>
 #include <efilib.h>
 
-// Charge-only mode: when Boot Shim starts while the battery is charging, it
+// Charge-only mode: when plugging in the charger switched the phone on, it
 // shows the battery level instead of booting, turns the screen off after a
 // while, shows the level again on a button press, continues to boot on a long
 // press of power or any press of volume, and switches the phone off once the
-// charger is unplugged.
+// charger is unplugged. Where the PMIC cannot say why the phone was switched
+// on (phones other than the Lumia 950 and 950 XL), any start while the battery
+// is charging counts.
 //
 // The firmware interfaces are the ones Windows 10 Mobile's boot applications
 // use (mobilestartup.efi 10.0.10586, resetphone.efi and ffuloader.efi
@@ -65,8 +67,9 @@ typedef struct _CHARGE_BATTERY {
 	INT32 CurrentIntoBattery;
 } CHARGE_BATTERY;
 
-// TRUE when the firmware reports the battery as charging. Prints one line
-// about the battery when the firmware has the protocol.
+// TRUE when the firmware reports the battery as charging and, where the PMIC
+// can tell (see PowerOn.h), plugging in the charger switched the phone on.
+// Prints one line about the battery when the firmware has the protocol.
 BOOLEAN ChargeModeDetect(CHARGE_BATTERY* Battery);
 
 // Shows the charging screen. Returns when the user wants to boot, or when the

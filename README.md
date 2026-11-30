@@ -81,8 +81,8 @@ and has the same physical and virtual address. That segment must lie below 4GB.
 
 ## Charge-only mode
 
-When Boot Shim starts while the battery is charging, for example because plugging in
-the charger switched the phone on, it shows the battery level instead of booting:
+When plugging in the charger switched the phone on, Boot Shim shows the battery level
+instead of booting:
 
 * The level is shown large and dim, and moves to a new spot every time it appears,
   so the OLED panel does not wear in one place.
@@ -92,10 +92,13 @@ the charger switched the phone on, it shows the battery level instead of booting
 * **Unplugging the charger** switches the phone off, once the battery has been
   running it for 10 seconds.
 
-The firmware cannot tell Boot Shim why the phone was switched on, so a phone that is
-switched on or restarted while on a charger or a PC also starts in this mode; press a
-volume button to go on. A full battery draws almost no current and does not count as
-charging. `custom:26133704 off` turns the mode off.
+On the Lumia 950 and 950 XL, Boot Shim asks the PMIC why the phone was switched on,
+the way Qualcomm's LK bootloader does before its charging screen. Switched on with the
+power button, or restarted, while on a charger or a PC, the phone boots as usual. On
+other phones the firmware cannot tell Boot Shim why the phone was switched on, so any
+start while the battery is charging shows the level; press a volume button to go on.
+A full battery draws almost no current and does not count as charging.
+`custom:26133704 off` turns the mode off.
 
 It uses the battery charging and display power interfaces of Windows 10 Mobile's
 firmware, the ones the phone's own boot applications use. Boot Shim only calls them

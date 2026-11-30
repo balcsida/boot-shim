@@ -80,6 +80,9 @@
     <ClInclude Include="..\..\include\Log.h">
       <Filter>Header Files\Application</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\include\PowerOn.h">
+      <Filter>Header Files\Application</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\include\Font16x32.h">
       <Filter>Header Files\Application</Filter>
     </ClInclude>
@@ -110,6 +113,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\Log.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\PowerOn.c">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\Context.c">

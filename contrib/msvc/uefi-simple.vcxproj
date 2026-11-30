@@ -155,6 +155,7 @@
     <ClInclude Include="..\..\include\Screen.h" />
     <ClInclude Include="..\..\include\Charge.h" />
     <ClInclude Include="..\..\include\Log.h" />
+    <ClInclude Include="..\..\include\PowerOn.h" />
     <ClInclude Include="..\..\include\Font16x32.h" />
     <ClInclude Include="..\..\include\ntstatus.h" />
     <ClInclude Include="..\..\include\PCIe.h" />
@@ -174,6 +175,7 @@
     <ClCompile Include="..\..\src\Screen.c" />
     <ClCompile Include="..\..\src\Charge.c" />
     <ClCompile Include="..\..\src\Log.c" />
+    <ClCompile Include="..\..\src\PowerOn.c" />
   </ItemGroup>
   <ItemGroup>
     <MASM Include="..\..\src\ARM\ProcessorSupport.asm" />
