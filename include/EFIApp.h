@@ -44,6 +44,9 @@
 #define BCD_OPTION_CHARGE_MODE            0x26133704
 // Standard element: the entries the boot manager starts when asked to recover
 #define BCD_OPTION_RECOVERY_SEQUENCE      0x14000008
+// What Windows 10 Mobile's Developer Menu and resetphone.efi read from their
+// own BCD entries before they offer the factory reset: set to No, it is off
+#define BCD_OPTION_FACTORY_RESET          0x26000206
 
 // The LOAD segment of the payload that holds its entry point
 typedef struct _PAYLOAD_LOAD_SEGMENT {

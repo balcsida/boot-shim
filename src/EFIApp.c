@@ -6,6 +6,8 @@
 #include "application.h"
 #include "Menu.h"
 #include "Charge.h"
+#include "MassStorage.h"
+#include "FactoryReset.h"
 #include "Log.h"
 
 // Moves the LOAD segment to the address it was linked for.
@@ -878,6 +880,40 @@ typedef enum _BOOT_MENU_POLICY {
 	BootMenuNever
 } BOOT_MENU_POLICY;
 
+typedef enum _BOOT_MENU_ACTION {
+	BootActionPayload = 0,
+	BootActionMassStorage,
+	BootActionDeveloperMenu,
+	BootActionRestart,
+	BootActionShutdown,
+	BootActionFactoryReset
+} BOOT_MENU_ACTION;
+
+typedef struct _BOOT_MENU {
+	BOOT_MENU_ENTRY Entries[BOOT_MENU_MAX_ENTRIES];
+	BOOT_MENU_ACTION Actions[BOOT_MENU_MAX_ENTRIES];
+	// For BootActionPayload, which payload
+	UINTN Payloads[BOOT_MENU_MAX_ENTRIES];
+	UINTN Count;
+} BOOT_MENU;
+
+static VOID AddMenuEntry(
+	BOOT_MENU* Menu,
+	CHAR16* Title,
+	CHAR16* Detail,
+	BOOT_MENU_ACTION Action,
+	UINTN Payload
+)
+{
+	if (Menu->Count >= BOOT_MENU_MAX_ENTRIES) return;
+
+	Menu->Entries[Menu->Count].Title = Title;
+	Menu->Entries[Menu->Count].Detail = Detail;
+	Menu->Actions[Menu->Count] = Action;
+	Menu->Payloads[Menu->Count] = Payload;
+	Menu->Count++;
+}
+
 // Reads the boot menu options from the BCD entry of this application.
 // HasRecoverySequence tells whether the boot manager has something to start
 // when Boot Shim hands back to it (see StartRecoverySequence).
@@ -946,6 +982,30 @@ static BOOLEAN ChargeModeAllowed(
 	return BcdBoolValue;
 }
 
+// The factory reset is offered unless the BCD entry of this application turns
+// it off, the way Microsoft's apps read the option from theirs
+static BOOLEAN FactoryResetAllowed(
+	PBOOT_APPLICATION_PARAMETER_BLOCK BootAppParameters
+)
+{
+	BL_LOADED_APPLICATION_ENTRY BlpApplicationEntry;
+	BOOLEAN BcdBoolValue = TRUE;
+
+	if (BootAppParameters == NULL) return TRUE;
+
+	BlGetLoadedApplicationEntry(BootAppParameters,
+		&BlpApplicationEntry);
+
+	if (EFI_ERROR(BlGetBootOptionBoolean(BlpApplicationEntry.BcdData,
+		BCD_OPTION_FACTORY_RESET,
+		(BOOLEAN*)&BcdBoolValue)))
+	{
+		return TRUE;
+	}
+
+	return BcdBoolValue;
+}
+
 // Asks the Windows Boot Manager, once Boot Shim returns, to start the entries
 // listed in the recoverysequence of Boot Shim's BCD entry. Pointing that at
 // the boot manager's own Developer Menu entry is how the menu reaches it:
@@ -1003,11 +1063,10 @@ EFI_STATUS EFIApp_Main(
 	UINTN PayloadCount = 0;
 	UINTN PayloadIndex = PAYLOAD_BINARY_COUNT;
 
-	// One menu entry per payload found, then the Developer Menu and a restart
-	BOOT_MENU_ENTRY MenuEntries[PAYLOAD_BINARY_COUNT + 2];
-	UINTN MenuPayloads[PAYLOAD_BINARY_COUNT + 2];
-	UINTN MenuCount = 0;
+	// One menu entry per payload found, then the tools
+	BOOT_MENU Menu;
 	UINTN MenuSelected = 0;
+	BOOLEAN MenuChosen;
 	BOOT_MENU_POLICY MenuPolicy;
 	UINTN MenuTimeout;
 	BOOLEAN HasRecoverySequence;
@@ -1101,55 +1160,85 @@ EFI_STATUS EFIApp_Main(
 	if (MenuPolicy == BootMenuAlways ||
 		(MenuPolicy == BootMenuAutomatic && PayloadCount > 1))
 	{
+		SetMem(&Menu, sizeof(Menu), 0);
+
 		for (UINTN name_idx = 0; name_idx < PAYLOAD_BINARY_COUNT; name_idx++)
 		{
 			if (PayloadVolumes[name_idx] == NULL) continue;
 
-			MenuEntries[MenuCount].Title = PayloadTitles[name_idx];
-			MenuEntries[MenuCount].Detail = PayloadFileNames[name_idx];
-			MenuPayloads[MenuCount] = name_idx;
-			MenuCount++;
+			AddMenuEntry(&Menu, PayloadTitles[name_idx], PayloadFileNames[name_idx],
+				BootActionPayload, name_idx);
+		}
+
+		if (MassStorageAvailable())
+		{
+			AddMenuEntry(&Menu, L"Mass storage", L"Use the phone's storage from a PC",
+				BootActionMassStorage, 0);
 		}
 
 		// Only offered when the BCD entry says what the boot manager should start
 		if (HasRecoverySequence)
 		{
-			MenuEntries[MenuCount].Title = L"Developer Menu";
-			MenuEntries[MenuCount].Detail = L"Mass storage, flashing, reset";
-			MenuPayloads[MenuCount] = PAYLOAD_BINARY_COUNT + 1;
-			MenuCount++;
+			AddMenuEntry(&Menu, L"Developer Menu", L"Microsoft's, with UEFI variables",
+				BootActionDeveloperMenu, 0);
 		}
 
 		// Not "back to the boot manager": with a timeout of 0 and Boot Shim as
 		// its default, the boot manager would start Boot Shim again at once.
 		// A restart lets the boot manager see buttons held while it starts,
 		// which is how its FFU loader and Developer Menu are reached.
-		MenuEntries[MenuCount].Title = L"Restart";
-		MenuEntries[MenuCount].Detail = L"Reboot the phone";
-		MenuPayloads[MenuCount] = PAYLOAD_BINARY_COUNT;
-		MenuCount++;
+		AddMenuEntry(&Menu, L"Restart", L"Reboot the phone", BootActionRestart, 0);
+		AddMenuEntry(&Menu, L"Shut down", L"Switch the phone off", BootActionShutdown, 0);
 
-		// Without a usable display the first payload starts, as it always did
-		Status = BootMenuRun(MenuEntries, MenuCount, 0, MenuTimeout, &MenuSelected);
-		if (!EFI_ERROR(Status))
+		// Last, as it is the one to reach by mistake least
+		if (FactoryResetAllowed(BootAppParameters) && FactoryResetAvailable(ImageHandle))
 		{
-			PayloadIndex = MenuPayloads[MenuSelected];
+			AddMenuEntry(&Menu, L"Factory reset", L"Windows 10 Mobile, after a restart",
+				BootActionFactoryReset, 0);
 		}
 
-		if (PayloadIndex == PAYLOAD_BINARY_COUNT + 1)
+		// Mass storage that could not start and a reset that was not confirmed
+		// come back to the menu
+		MenuChosen = FALSE;
+		while (!MenuChosen)
 		{
-			StartRecoverySequence(BootAppParameters);
-			gBS->FreePool(SfsHandles);
-			return EFI_SUCCESS;
-		}
+			// Without a usable display the first payload starts, as it always did
+			Status = BootMenuRun(Menu.Entries, Menu.Count, 0, MenuTimeout, &MenuSelected);
+			if (EFI_ERROR(Status)) break;
 
-		if (PayloadIndex == PAYLOAD_BINARY_COUNT)
-		{
-			gRT->ResetSystem(EfiResetCold, EFI_SUCCESS, 0, NULL);
+			switch (Menu.Actions[MenuSelected])
+			{
+			case BootActionPayload:
+				PayloadIndex = Menu.Payloads[MenuSelected];
+				MenuChosen = TRUE;
+				break;
 
-			// Should the firmware not restart, hand control back
-			gBS->FreePool(SfsHandles);
-			return EFI_SUCCESS;
+			case BootActionMassStorage:
+				MassStorageRun(ImageHandle);
+				break;
+
+			case BootActionDeveloperMenu:
+				StartRecoverySequence(BootAppParameters);
+				gBS->FreePool(SfsHandles);
+				return EFI_SUCCESS;
+
+			case BootActionRestart:
+			case BootActionShutdown:
+				gRT->ResetSystem(
+					Menu.Actions[MenuSelected] == BootActionRestart ? EfiResetCold : EfiResetShutdown,
+					EFI_SUCCESS,
+					0,
+					NULL
+				);
+
+				// Should the firmware not do it, hand control back
+				gBS->FreePool(SfsHandles);
+				return EFI_SUCCESS;
+
+			case BootActionFactoryReset:
+				FactoryResetRun(ImageHandle);
+				break;
+			}
 		}
 	}
 

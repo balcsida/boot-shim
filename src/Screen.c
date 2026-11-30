@@ -161,6 +161,20 @@ VOID ScreenDrawText(
 	}
 }
 
+VOID ScreenDrawTextCentered(
+	SCREEN* Screen,
+	CHAR16* Text,
+	UINTN Y,
+	UINTN Scale,
+	const SCREEN_COLOR* Color
+)
+{
+	UINTN Width = ScreenTextWidth(Text, Scale);
+	UINTN X = Width < Screen->Width ? (Screen->Width - Width) / 2 : 0;
+
+	ScreenDrawText(Screen, Text, X, Y, Scale, Color);
+}
+
 EFI_STATUS ScreenOpen(SCREEN* Screen)
 {
 	EFI_STATUS Status;

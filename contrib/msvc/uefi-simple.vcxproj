@@ -156,6 +156,11 @@
     <ClInclude Include="..\..\include\Charge.h" />
     <ClInclude Include="..\..\include\Log.h" />
     <ClInclude Include="..\..\include\PowerOn.h" />
+    <ClInclude Include="..\..\include\Firmware.h" />
+    <ClInclude Include="..\..\include\MassStorage.h" />
+    <ClInclude Include="..\..\include\FactoryReset.h" />
+    <ClInclude Include="..\..\include\BcdHive.h" />
+    <ClInclude Include="..\..\include\UsbFnIo.h" />
     <ClInclude Include="..\..\include\Font16x32.h" />
     <ClInclude Include="..\..\include\ntstatus.h" />
     <ClInclude Include="..\..\include\PCIe.h" />
@@ -176,6 +181,10 @@
     <ClCompile Include="..\..\src\Charge.c" />
     <ClCompile Include="..\..\src\Log.c" />
     <ClCompile Include="..\..\src\PowerOn.c" />
+    <ClCompile Include="..\..\src\Firmware.c" />
+    <ClCompile Include="..\..\src\MassStorage.c" />
+    <ClCompile Include="..\..\src\FactoryReset.c" />
+    <ClCompile Include="..\..\src\BcdHive.c" />
   </ItemGroup>
   <ItemGroup>
     <MASM Include="..\..\src\ARM\ProcessorSupport.asm" />

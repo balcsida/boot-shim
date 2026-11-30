@@ -34,8 +34,14 @@ The ELF class of the file decides how it is started, not its name.
 ## Boot menu
 
 When more than one of these files is found, Boot Shim shows a menu sized for the
-screen, with one entry per file, a **Developer Menu** entry when it is set up (see
-below), and a **Restart** entry. On phones:
+screen, with one entry per file, then:
+
+* **Mass storage** when the firmware has a USB function controller (see below)
+* **Developer Menu** when it is set up (see below)
+* **Restart** and **Shut down**
+* **Factory reset** when the phone has Windows 10 Mobile's boot configuration (see below)
+
+On phones:
 
 * **Volume up / down** moves the highlight.
 * **Any other button** (power, camera) starts the highlighted entry.
@@ -51,8 +57,9 @@ straight away.
 
 ### Developer Menu
 
-The phone's Developer Menu (`developermenu.efi`: mass storage, flashing, reset) is a
-Windows boot application that only the Windows Boot Manager can start. Boot Shim's
+The phone's Developer Menu (`developermenu.efi`: mass storage, factory reset, UEFI
+variables, battery drain) is a Windows boot application that only the Windows Boot
+Manager can start. Boot Shim's
 **Developer Menu** entry therefore returns to the boot manager and asks it to start
 the entries in the `recoverysequence` of Boot Shim's own BCD entry. Point that at the
 boot manager's Developer Menu entry, and keep the boot manager from starting it on
@@ -106,6 +113,52 @@ after checking against the firmware's memory map that they point into firmware c
 otherwise it boots as usual. While the protocol is there, one line about the battery
 is printed during boot.
 
+## Mass storage
+
+**Mass storage** shows the phone's whole internal storage (the eMMC, every partition)
+to a PC over USB, like the Developer Menu's USB Mass Storage Mode. It follows
+Microsoft's implementation in `developermenu.efi` 10.0.15063: the same USB identity
+(VID 045E, PID 9006, one bulk-only SCSI interface) and the same use of the firmware's
+USB function protocol, so a PC that knows the Developer Menu's mass storage knows this
+one.
+
+* The screen says whether a PC is connected, and shows the storage size, how much the
+  PC read and wrote, and the battery level. It is dim, turns off after 10 seconds and
+  comes back, in a new spot, on a button press or when the connection changes.
+* **Holding power** for 2 seconds restarts the phone. Eject the disk on the PC first.
+* As with Microsoft's, leaving always restarts: the firmware only sees what the PC
+  changed after that.
+
+The disk is the one the volume Boot Shim was started from is a partition of; Microsoft's
+takes the first disk the firmware lists, which is only a fallback here. Writing is off
+in this build (the PC sees a write-protected disk) until reading has been tried on a
+phone; `MASS_STORAGE_WRITABLE` in `src/MassStorage.c` turns it on.
+
+The entry only shows when the firmware has the USB function protocol
+(`EFI_USBFN_IO_PROTOCOL`, revision 1.1 or later) and its functions point into firmware
+code.
+
+## Factory reset
+
+**Factory reset** starts Windows 10 Mobile's own factory reset, the way the Developer
+Menu's **Reset Phone** and `resetphone.efi` start it:
+
+1. It asks for their button sequence: volume up, volume down, power, volume down, with
+   30 seconds for each. Any other button cancels.
+2. It sets the boot scenario in the Windows Boot Manager's BCD store to 2: element
+   `0x25000aaa` of `{globalsettings}`, bits 0 to 10 to 2 and bits 11 to 21 to 1, as
+   their `BfSetScenario(2, 1)` does. Only those 8 bytes of the store file change, in
+   place.
+3. It restarts. Windows 10 Mobile's Mobile Startup App (`mobilestartup.efi`, in the
+   boot manager's boot sequence) picks the scenario up at the next start and goes on
+   with the reset.
+
+It needs Windows 10 Mobile's boot files on the phone to get anywhere. The entry only
+shows when the store has the element. Nothing is changed when another scenario is
+already pending, or when the store's logs hold changes that are not in the file yet.
+`custom:26000206 off` hides the entry; Microsoft's apps read the same option from their
+own entries.
+
 ## Boot options
 
 These options are read from the BCD entry of Boot Shim. They are all optional. The
@@ -119,6 +172,7 @@ first three are passed on to the UEFI when `UEFI.elf` is started.
 | `custom:26133703` | boolean | not set | Boot menu: `on` always shows it, `off` never does. When not set, it shows when there is more than one file |
 | `custom:25133702` | integer | `5` | Seconds before the menu starts the highlighted entry; `0` waits for a button |
 | `custom:26133704` | boolean | `on` | Charge-only mode: `off` never shows the battery level, even while charging |
+| `custom:26000206` | boolean | `on` | Factory reset: `off` leaves the entry out of the menu |
 
 For example, with the BCD store of the device mounted and `{id}` being the entry of Boot Shim:
 

@@ -5,6 +5,8 @@
 #include <efi.h>
 #include <efilib.h>
 
+#include "Firmware.h"
+
 // Charge-only mode: when plugging in the charger switched the phone on, it
 // shows the battery level instead of booting, turns the screen off after a
 // while, shows the level again on a button press, continues to boot on a long
@@ -40,25 +42,7 @@ struct _BOOT_BATTERY_CHARGING_PROTOCOL {
 	VOID* GetBatteryInformation;
 };
 
-#define BOOT_DISPLAY_POWER_PROTOCOL_GUID \
-	{ 0xF352021D, 0x9593, 0x4432, { 0xBF, 0x04, 0x67, 0xB9, 0xF3, 0xB7, 0x60, 0x08 } }
-
-typedef struct _BOOT_DISPLAY_POWER_PROTOCOL BOOT_DISPLAY_POWER_PROTOCOL;
-
-typedef EFI_STATUS (EFIAPI *BOOT_DISPLAY_SET_POWER_STATE)(
-	BOOT_DISPLAY_POWER_PROTOCOL* This,
-	UINT32 State
-);
-
-struct _BOOT_DISPLAY_POWER_PROTOCOL {
-	UINT32 Revision;
-	BOOT_DISPLAY_SET_POWER_STATE SetDisplayPowerState;
-	VOID* GetDisplayPowerState;
-};
-
-// What TurnScreenOff / TurnScreenOn in mobilestartup.efi pass
-#define BOOT_DISPLAY_POWER_OFF  1
-#define BOOT_DISPLAY_POWER_ON   2
+// The display power protocol is in Firmware.h
 
 typedef struct _CHARGE_BATTERY {
 	BOOT_BATTERY_CHARGING_PROTOCOL* Battery;
@@ -66,6 +50,13 @@ typedef struct _CHARGE_BATTERY {
 	// Milliamperes, positive while the battery is charging
 	INT32 CurrentIntoBattery;
 } CHARGE_BATTERY;
+
+// Finds the battery protocol and reads the battery once. FALSE when the
+// firmware has no usable one.
+BOOLEAN ChargeOpenBattery(CHARGE_BATTERY* Battery);
+
+// Reads the battery again
+EFI_STATUS ChargeReadBattery(CHARGE_BATTERY* Battery);
 
 // TRUE when the firmware reports the battery as charging and, where the PMIC
 // can tell (see PowerOn.h), plugging in the charger switched the phone on.

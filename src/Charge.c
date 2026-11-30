@@ -30,7 +30,6 @@
 #define CHARGE_REPEAT_GAP_MS        600
 
 static EFI_GUID mBatteryGuid = BOOT_BATTERY_CHARGING_PROTOCOL_GUID;
-static EFI_GUID mDisplayPowerGuid = BOOT_DISPLAY_POWER_PROTOCOL_GUID;
 
 // Dim: about 2 to 4 percent of full brightness on an OLED
 static const SCREEN_COLOR mChargeColorLevel = { 0x58, 0x58, 0x58 };
@@ -54,71 +53,7 @@ typedef struct _CHARGE_UI {
 	BOOLEAN BlockDrawn;
 } CHARGE_UI;
 
-// TRUE when [Address, Address + Length) lies in memory the firmware describes
-// as code (CodeOnly) or as code or data of a loaded image or driver
-static BOOLEAN InFirmwareMemory(UINTN Address, UINTN Length, BOOLEAN CodeOnly)
-{
-	EFI_STATUS Status;
-	EFI_MEMORY_DESCRIPTOR* Map = NULL;
-	UINTN MapSize = 0;
-	UINTN MapKey;
-	UINTN DescriptorSize = 0;
-	UINT32 DescriptorVersion;
-	BOOLEAN Found = FALSE;
-
-	if (Address == 0 || Address + Length < Address) return FALSE;
-
-	Status = gBS->GetMemoryMap(&MapSize, NULL, &MapKey, &DescriptorSize, &DescriptorVersion);
-	if (Status != EFI_BUFFER_TOO_SMALL || DescriptorSize < sizeof(EFI_MEMORY_DESCRIPTOR)) return FALSE;
-
-	// Room for the descriptors the allocation itself may add
-	MapSize += 4 * DescriptorSize;
-	Status = gBS->AllocatePool(EfiLoaderData, MapSize, (VOID**) &Map);
-	if (EFI_ERROR(Status) || Map == NULL) return FALSE;
-
-	Status = gBS->GetMemoryMap(&MapSize, Map, &MapKey, &DescriptorSize, &DescriptorVersion);
-	if (!EFI_ERROR(Status))
-	{
-		for (UINTN Offset = 0; Offset + DescriptorSize <= MapSize; Offset += DescriptorSize)
-		{
-			EFI_MEMORY_DESCRIPTOR* Descriptor = (EFI_MEMORY_DESCRIPTOR*) ((UINT8*) Map + Offset);
-			UINT64 Start = Descriptor->PhysicalStart;
-			UINT64 End = Start + Descriptor->NumberOfPages * EFI_PAGE_SIZE;
-
-			if ((UINT64) Address < Start || (UINT64) Address + Length > End) continue;
-
-			switch (Descriptor->Type)
-			{
-			case EfiLoaderCode:
-			case EfiBootServicesCode:
-			case EfiRuntimeServicesCode:
-				Found = TRUE;
-				break;
-			case EfiLoaderData:
-			case EfiBootServicesData:
-			case EfiRuntimeServicesData:
-				Found = !CodeOnly;
-				break;
-			default:
-				Found = FALSE;
-				break;
-			}
-
-			break;
-		}
-	}
-
-	gBS->FreePool(Map);
-	return Found;
-}
-
-// Thumb function addresses have their lowest bit set
-static BOOLEAN IsFirmwareFunction(VOID* Function)
-{
-	return InFirmwareMemory((UINTN) Function & ~(UINTN) 1, 4, TRUE);
-}
-
-static EFI_STATUS ReadBattery(CHARGE_BATTERY* Battery)
+EFI_STATUS ChargeReadBattery(CHARGE_BATTERY* Battery)
 {
 	EFI_STATUS Status;
 	UINT32 StateOfCharge = 0xFFFFFFFF;
@@ -161,53 +96,71 @@ static BOOLEAN SwitchedOnByCharger(VOID)
 	}
 }
 
-BOOLEAN ChargeModeDetect(CHARGE_BATTERY* Battery)
+typedef enum _CHARGE_OPEN_RESULT {
+	ChargeOpenOk = 0,
+	ChargeOpenNoProtocol,
+	ChargeOpenNotFirmware,
+	ChargeOpenUnreadable
+} CHARGE_OPEN_RESULT;
+
+// Fails quietly: the caller says what it does without a battery. ReadStatus
+// is why the battery could not be read.
+static CHARGE_OPEN_RESULT OpenBattery(CHARGE_BATTERY* Battery, EFI_STATUS* ReadStatus)
 {
 	EFI_STATUS Status;
 	BOOT_BATTERY_CHARGING_PROTOCOL* Protocol = NULL;
 
 	SetMem(Battery, sizeof(CHARGE_BATTERY), 0);
+	*ReadStatus = EFI_SUCCESS;
 
 	Status = gBS->LocateProtocol(&mBatteryGuid, NULL, (VOID**) &Protocol);
-	if (EFI_ERROR(Status) || Protocol == NULL) return FALSE;
+	if (EFI_ERROR(Status) || Protocol == NULL) return ChargeOpenNoProtocol;
 
 	if (!InFirmwareMemory((UINTN) Protocol, sizeof(VOID*), FALSE) ||
 		!IsFirmwareFunction((VOID*) Protocol->GetBatteryStatus))
 	{
-		LogPrint(L"Charge mode: battery interface not in firmware memory, skipped\n");
-		return FALSE;
+		return ChargeOpenNotFirmware;
 	}
 
 	Battery->Battery = Protocol;
-	Status = ReadBattery(Battery);
-	if (EFI_ERROR(Status))
+	*ReadStatus = ChargeReadBattery(Battery);
+	if (EFI_ERROR(*ReadStatus))
 	{
-		LogPrint(L"Charge mode: battery not readable (%r), skipped\n", Status);
+		Battery->Battery = NULL;
+		return ChargeOpenUnreadable;
+	}
+
+	return ChargeOpenOk;
+}
+
+BOOLEAN ChargeOpenBattery(CHARGE_BATTERY* Battery)
+{
+	EFI_STATUS ReadStatus;
+
+	return OpenBattery(Battery, &ReadStatus) == ChargeOpenOk;
+}
+
+BOOLEAN ChargeModeDetect(CHARGE_BATTERY* Battery)
+{
+	EFI_STATUS ReadStatus;
+
+	switch (OpenBattery(Battery, &ReadStatus))
+	{
+	case ChargeOpenOk:
+		break;
+	case ChargeOpenNotFirmware:
+		LogPrint(L"Charge mode: battery interface not in firmware memory, skipped\n");
+		return FALSE;
+	case ChargeOpenUnreadable:
+		LogPrint(L"Charge mode: battery not readable (%r), skipped\n", ReadStatus);
+		return FALSE;
+	default:
 		return FALSE;
 	}
 
 	LogPrint(L"Charge mode: battery %d%%, %d mA\n", Battery->StateOfCharge, Battery->CurrentIntoBattery);
 
 	return Battery->CurrentIntoBattery > CHARGE_CHARGING_MA && SwitchedOnByCharger();
-}
-
-static VOID OpenDisplayPower(CHARGE_UI* Ui)
-{
-	EFI_STATUS Status;
-	BOOT_DISPLAY_POWER_PROTOCOL* Protocol = NULL;
-
-	Ui->DisplayPower = NULL;
-
-	Status = gBS->LocateProtocol(&mDisplayPowerGuid, NULL, (VOID**) &Protocol);
-	if (EFI_ERROR(Status) || Protocol == NULL) return;
-
-	if (!InFirmwareMemory((UINTN) Protocol, sizeof(BOOT_DISPLAY_POWER_PROTOCOL) - sizeof(VOID*), FALSE) ||
-		!IsFirmwareFunction((VOID*) Protocol->SetDisplayPowerState))
-	{
-		return;
-	}
-
-	Ui->DisplayPower = Protocol;
 }
 
 // Without the display power protocol, a black screen is the next best thing on
@@ -220,13 +173,7 @@ static VOID SetPanel(CHARGE_UI* Ui, BOOLEAN On)
 		Ui->BlockDrawn = FALSE;
 	}
 
-	if (Ui->DisplayPower != NULL)
-	{
-		Ui->DisplayPower->SetDisplayPowerState(
-			Ui->DisplayPower,
-			On ? BOOT_DISPLAY_POWER_ON : BOOT_DISPLAY_POWER_OFF
-		);
-	}
+	SetDisplayPower(Ui->DisplayPower, On);
 
 	Ui->ScreenOn = On;
 }
@@ -360,7 +307,7 @@ VOID ChargeModeRun(CHARGE_BATTERY* Battery)
 	ScreenOpenInput(&Input);
 	if (Input.Extended == NULL && Input.Simple == NULL) return;
 
-	OpenDisplayPower(&Ui);
+	Ui.DisplayPower = OpenDisplayPower();
 	LayoutBlock(&Ui);
 	Ui.Seed = Battery->StateOfCharge * 2654435761U + (UINT32) Battery->CurrentIntoBattery;
 
@@ -405,7 +352,7 @@ VOID ChargeModeRun(CHARGE_BATTERY* Battery)
 			LastPoll = Now;
 
 			// The battery cannot be followed any more: boot rather than guess
-			if (EFI_ERROR(ReadBattery(Battery))) goto Leave;
+			if (EFI_ERROR(ChargeReadBattery(Battery))) goto Leave;
 
 			if (Battery->CurrentIntoBattery < CHARGE_DISCHARGING_MA)
 			{

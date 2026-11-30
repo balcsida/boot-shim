@@ -8,6 +8,11 @@
 // Drawing and button input shared by the boot menu and the charging screen.
 // Text uses the 16x32 Spleen font, scaled in whole steps.
 
+// The power button. UEFI's SCAN_SUSPEND; gnu-efi does not define it.
+#ifndef SCAN_SUSPEND
+#define SCAN_SUSPEND  0x0102
+#endif
+
 // Size of one character at scale 1
 #define SCREEN_GLYPH_WIDTH   16
 #define SCREEN_GLYPH_HEIGHT  32
@@ -55,6 +60,15 @@ VOID ScreenDrawText(
 	SCREEN* Screen,
 	CHAR16* Text,
 	UINTN X,
+	UINTN Y,
+	UINTN Scale,
+	const SCREEN_COLOR* Color
+);
+
+// Draws text centred across the screen, its top at Y
+VOID ScreenDrawTextCentered(
+	SCREEN* Screen,
+	CHAR16* Text,
 	UINTN Y,
 	UINTN Scale,
 	const SCREEN_COLOR* Color
