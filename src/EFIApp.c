@@ -1036,6 +1036,11 @@ EFI_STATUS EFIApp_Main(
 
 	SetMem(&PayloadSegment, sizeof(PayloadSegment), 0);
 
+	// The charging screen and a menu without a timeout can take longer than
+	// the 5 minutes the firmware's watchdog gives a boot application, should
+	// the boot manager have left it running
+	gBS->SetWatchdogTimer(0, 0, 0, NULL);
+
 	// Switched on by its charger, the phone shows its battery level instead of
 	// booting, until the user asks for the boot to go on
 	if (ChargeModeAllowed(BootAppParameters))
