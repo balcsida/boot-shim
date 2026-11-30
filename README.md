@@ -144,7 +144,8 @@ code.
 Menu's **Reset Phone** and `resetphone.efi` start it:
 
 1. It asks for their button sequence: volume up, volume down, power, volume down, with
-   30 seconds for each. Any other button cancels.
+   30 seconds for each. Waiting longer cancels, and so does a wrong button once
+   volume up was pressed; as with theirs, other buttons before it do nothing.
 2. It sets the boot scenario in the Windows Boot Manager's BCD store to 2: element
    `0x25000aaa` of `{globalsettings}`, bits 0 to 10 to 2 and bits 11 to 21 to 1, as
    their `BfSetScenario(2, 1)` does. Only those 8 bytes of the store file change, in

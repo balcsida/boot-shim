@@ -40,7 +40,7 @@ static CHAR16* mExplanation[] = {
 	L"volume up, volume down,",
 	L"power, volume down",
 	L"",
-	L"Any other button: cancel"
+	L"To cancel, wait 30 seconds"
 };
 #define RESET_EXPLANATION_LINES (sizeof(mExplanation) / sizeof(mExplanation[0]))
 
