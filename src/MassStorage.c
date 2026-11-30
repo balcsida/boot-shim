@@ -196,6 +196,8 @@ typedef struct _UMS {
 
 	UINT64 BytesRead;
 	UINT64 BytesWritten;
+	// A write went to the disk, even one that failed partway
+	BOOLEAN Written;
 	BOOLEAN Ejected;
 	// Goes up whenever the screen has news: connected, disconnected, ejected
 	UINTN Changes;
@@ -1412,6 +1414,7 @@ static VOID WriteBlocks(UMS* Ums, UINT64 Lba, UINT32 Blocks)
 
 		CopyMem(Ums->DiskBuffer, Ums->OutBuffer, Chunk);
 
+		Ums->Written = TRUE;
 		Status = Ums->BlockIo->WriteBlocks(Ums->BlockIo, Ums->MediaId, Lba, Chunk, Ums->DiskBuffer);
 		Received += Chunk;
 		if (EFI_ERROR(Status))
@@ -2002,6 +2005,11 @@ VOID MassStorageRun(EFI_HANDLE ImageHandle)
 	BOOLEAN Pressing = FALSE;
 	UINTN SeenChanges;
 
+	// A long copy must not be cut short by the firmware's watchdog, in case it
+	// is still running: the UEFI boot manager gives every boot application it
+	// starts 5 minutes
+	gBS->SetWatchdogTimer(0, 0, 0, NULL);
+
 	SetMem(&Ui, sizeof(Ui), 0);
 	Ui.HasScreen = !EFI_ERROR(ScreenOpen(&Ui.Screen));
 	ScreenOpenInput(&Ui.Input);
@@ -2111,9 +2119,13 @@ Leave:
 
 	// The firmware did not restart. After the PC wrote to the disk, what the
 	// firmware has cached of it can be out of date, and going on could load old
-	// files or write over new ones: stay on "Restarting" until power is held.
-	if (Ums->BytesWritten != 0)
+	// files or write over new ones. So try the other ways out, and failing
+	// those stay on "Restarting" until the phone is reset by holding volume
+	// down and power for about 10 seconds.
+	if (Ums->Written)
 	{
+		gRT->ResetSystem(EfiResetWarm, EFI_SUCCESS, 0, NULL);
+		gRT->ResetSystem(EfiResetShutdown, EFI_SUCCESS, 0, NULL);
 		for (;;) gBS->Stall(1000000);
 	}
 
