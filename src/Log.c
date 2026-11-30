@@ -39,6 +39,7 @@ typedef struct _LOG {
 
 static LOG mLog;
 static CHAR16 mMessage[LOG_MESSAGE_CHARS];
+static CHAR16 mFormat[LOG_MESSAGE_CHARS];
 
 static LOG_LINE* KeptLine(UINTN Number)
 {
@@ -162,17 +163,30 @@ static VOID AddWrapped(CONST CHAR16* Text, UINTN Length, BOOLEAN Error)
 	if (Length > 0 || !Added) AddLine(Text, Length, Error);
 }
 
-// gnu-efi's %E ... %N mark a message as an error
-static BOOLEAN IsErrorFormat(CONST CHAR16* Format)
+// Copies Format without gnu-efi's %E, %H and %N. They set the console's colors,
+// and formatting into a string they would print '?' in place of the character
+// that follows them. TRUE when there was a %E: the message is an error.
+static BOOLEAN PlainFormat(CONST CHAR16* Format, CHAR16* Plain, UINTN Size)
 {
-	for (; Format[0] != 0; Format++)
-	{
-		if (Format[0] != L'%') continue;
-		if (Format[1] == L'E') return TRUE;
-		if (Format[1] == L'%') Format++;
-	}
+	BOOLEAN Error = FALSE;
+	UINTN Length = 0;
 
-	return FALSE;
+	while (Format[0] != 0 && Length + 2 < Size)
+	{
+		if (Format[0] == L'%' && (Format[1] == L'E' || Format[1] == L'H' || Format[1] == L'N'))
+		{
+			if (Format[1] == L'E') Error = TRUE;
+			Format += 2;
+			continue;
+		}
+
+		// %% stays as it is, so that its second % does not start a new one
+		if (Format[0] == L'%' && Format[1] == L'%') Plain[Length++] = *Format++;
+		Plain[Length++] = *Format++;
+	}
+	Plain[Length] = 0;
+
+	return Error;
 }
 
 VOID LogPrint(IN CONST CHAR16* Format, ...)
@@ -183,13 +197,15 @@ VOID LogPrint(IN CONST CHAR16* Format, ...)
 	CHAR16* Write;
 	CHAR16* Start;
 
+	Error = PlainFormat(Format, mFormat, LOG_MESSAGE_CHARS);
+
 	va_start(Args, Format);
-	UnicodeVSPrint(mMessage, sizeof(mMessage), Format, Args);
+	UnicodeVSPrint(mMessage, sizeof(mMessage), mFormat, Args);
 	va_end(Args);
 
 	if (!ScreenReady())
 	{
-		Print(L"%s", mMessage);
+		Print(Error ? L"%E%s%N" : L"%s", mMessage);
 		return;
 	}
 
@@ -200,8 +216,6 @@ VOID LogPrint(IN CONST CHAR16* Format, ...)
 		*Write++ = *Read == L'\t' ? L' ' : *Read;
 	}
 	*Write = 0;
-
-	Error = IsErrorFormat(Format);
 
 	// Every \n ends a line, and so does the end of the message
 	for (Start = Read = mMessage; ; Read++)
