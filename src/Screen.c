@@ -7,6 +7,11 @@
 
 const SCREEN_COLOR gScreenBlack = { 0x00, 0x00, 0x00 };
 
+// See ScreenReadableScale
+#define SCREEN_PIXELS_PER_SCALE_STEP  480
+
+static UINTN mScreenGeneration = 0;
+
 UINTN ScreenTextLength(CHAR16* Text)
 {
 	UINTN Length = 0;
@@ -24,6 +29,24 @@ UINTN ScreenTextWidth(CHAR16* Text, UINTN Scale)
 UINTN ScreenTextHeight(UINTN Scale)
 {
 	return FONT_GLYPH_HEIGHT * Scale;
+}
+
+UINTN ScreenReadableScale(SCREEN* Screen)
+{
+	UINTN ShortSide = Screen->Width < Screen->Height ? Screen->Width : Screen->Height;
+	UINTN Scale = ShortSide / SCREEN_PIXELS_PER_SCALE_STEP;
+
+	return Scale < 1 ? 1 : Scale;
+}
+
+UINTN ScreenDetailScale(UINTN TitleScale)
+{
+	return TitleScale >= 3 ? TitleScale - 1 : TitleScale;
+}
+
+UINTN ScreenGeneration(VOID)
+{
+	return mScreenGeneration;
 }
 
 EFI_STATUS ScreenFill(
@@ -142,6 +165,9 @@ EFI_STATUS ScreenOpen(SCREEN* Screen)
 {
 	EFI_STATUS Status;
 	EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
+
+	// Whatever another screen drew is about to go
+	mScreenGeneration++;
 
 	SetMem(Screen, sizeof(SCREEN), 0);
 

@@ -6,6 +6,7 @@
 #include "application.h"
 #include "Menu.h"
 #include "Charge.h"
+#include "Log.h"
 
 // Moves the LOAD segment to the address it was linked for.
 // Boot services are gone by the time this runs.
@@ -67,7 +68,7 @@ static EFI_STATUS AllocateEl1Param(
 		return EFI_SUCCESS;
 	}
 
-	Print(L"EL1 Param preferred address is taken (%r), looking for another page\n", Status);
+	LogPrint(L"EL1 Param preferred address is taken (%r), looking for another page\n", Status);
 
 	while (RejectedCount < EL1_PARAM_MAX_ATTEMPTS)
 	{
@@ -129,7 +130,7 @@ VOID JumpToAddressAArch64(
 
 	if (EFI_ERROR(Status))
 	{
-		Print(L"EL1 Param allocation failed! \n");
+		LogPrint(L"EL1 Param allocation failed! \n");
 		return;
 	}
 
@@ -143,7 +144,7 @@ VOID JumpToAddressAArch64(
 	DynamicEl1Param->el1_x0 = 0;
 	DynamicEl1Param->el1_elr = Segment->EntryPoint;
 
-	Print(L"EL1 Param set at 0x%llx \n", DynamicEl1ParamAddress);
+	LogPrint(L"EL1 Param set at 0x%llx \n", DynamicEl1ParamAddress);
 
 	gBS->GetMemoryMap(
 		&MemMapSize,
@@ -161,7 +162,7 @@ VOID JumpToAddressAArch64(
 
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Failed to exit BS\n");
+		LogPrint(L"Failed to exit BS\n");
 		return;
 	}
 
@@ -197,7 +198,7 @@ VOID JumpToAddressAArch32(
 	/* Entry */
 	VOID(*entry)() = (VOID*) (UINT32) Segment->EntryPoint;
 
-	Print(L"Exiting boot services... \n");
+	LogPrint(L"Exiting boot services... \n");
 
 	gBS->GetMemoryMap(
 		&MemMapSize,
@@ -215,7 +216,7 @@ VOID JumpToAddressAArch32(
 
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Failed to exit BS\n");
+		LogPrint(L"Failed to exit BS\n");
 		return;
 	}
 
@@ -247,7 +248,7 @@ static VOID ProbeEntryPoint(
 
 	if (EFI_ERROR(Status))
 	{
-		Print(L"%EFail: Invalid entry point. Boot may fail!%N\n");
+		LogPrint(L"%EFail: Invalid entry point. Boot may fail!%N\n");
 	}
 	else
 	{
@@ -267,7 +268,7 @@ static BOOLEAN CheckElfIdent(UINT8* Ident)
 		Ident[EI_MAG2] != ELFMAG2 ||
 		Ident[EI_MAG3] != ELFMAG3)
 	{
-		Print(L"Fail: Invalid ELF magic\n");
+		LogPrint(L"Fail: Invalid ELF magic\n");
 		return FALSE;
 	}
 
@@ -284,14 +285,14 @@ BOOLEAN CheckElf64Header(Elf64_Ehdr * bl_elf_hdr)
 	// Sanity check: Architecture
 	if (bl_elf_hdr->e_machine != EM_AARCH64)
 	{
-		Print(L"Fail: Not AArch64 architecture ELF64 file\n");
+		LogPrint(L"Fail: Not AArch64 architecture ELF64 file\n");
 		return FALSE;
 	}
 
 	// Sanity check: exec
 	if (bl_elf_hdr->e_type != ET_EXEC)
 	{
-		Print(L"Fail: Not EXEC ELF\n");
+		LogPrint(L"Fail: Not EXEC ELF\n");
 		return FALSE;
 	}
 
@@ -301,7 +302,7 @@ BOOLEAN CheckElf64Header(Elf64_Ehdr * bl_elf_hdr)
 	// Sanity check: program header entries. At least one should present.
 	if (bl_elf_hdr->e_phnum < 1)
 	{
-		Print(L"Fail: Less than one program header entry found\n");
+		LogPrint(L"Fail: Less than one program header entry found\n");
 		return FALSE;
 	}
 
@@ -318,14 +319,14 @@ BOOLEAN CheckElf32Header(Elf32_Ehdr * bl_elf_hdr)
 	// Sanity check: Architecture
 	if (bl_elf_hdr->e_machine != EM_ARM)
 	{
-		Print(L"Fail: Not ARM architecture ELF32 file\n");
+		LogPrint(L"Fail: Not ARM architecture ELF32 file\n");
 		return FALSE;
 	}
 
 	// Sanity check: exec
 	if (bl_elf_hdr->e_type != ET_EXEC)
 	{
-		Print(L"Fail: Not EXEC ELF\n");
+		LogPrint(L"Fail: Not EXEC ELF\n");
 		return FALSE;
 	}
 
@@ -335,7 +336,7 @@ BOOLEAN CheckElf32Header(Elf32_Ehdr * bl_elf_hdr)
 	// Sanity check: program header entries. At least one should present.
 	if (bl_elf_hdr->e_phnum < 1)
 	{
-		Print(L"Fail: Less than one program header entry found\n");
+		LogPrint(L"Fail: Less than one program header entry found\n");
 		return FALSE;
 	}
 
@@ -360,37 +361,37 @@ static BOOLEAN InspectProgramHeader(
 	// Check if it is LOAD section
 	if (Type != PT_LOAD)
 	{
-		Print(L"Section %d skipped because it is not LOAD, it is 0x%x\n", Index, Type);
+		LogPrint(L"Section %d skipped because it is not LOAD, it is 0x%x\n", Index, Type);
 		return FALSE;
 	}
 
 	// Sanity check: PA = VA, PA = entry_point, memory size = file size
 	if (PhysicalAddress != VirtualAddress)
 	{
-		Print(L"LOAD section %d skipped due to identity mapping vioaltion\n", Index);
+		LogPrint(L"LOAD section %d skipped due to identity mapping vioaltion\n", Index);
 		return FALSE;
 	}
 
 	if (FileLength != MemLength)
 	{
-		Print(L"%ELOAD section %d size inconsistent; use with caution%N\n", Index);
+		LogPrint(L"%ELOAD section %d size inconsistent; use with caution%N\n", Index);
 	}
 
 	if (PhysicalAddress != Segment->EntryPoint)
 	{
-		Print(L"LOAD section %d skipped due to entry point violation\n", Index);
+		LogPrint(L"LOAD section %d skipped due to entry point violation\n", Index);
 		return FALSE;
 	}
 
 	if (Offset == 0 || MemLength == 0 || FileLength > MemLength)
 	{
-		Print(L"LOAD section %d skipped because it is empty or malformed\n", Index);
+		LogPrint(L"LOAD section %d skipped because it is empty or malformed\n", Index);
 		return FALSE;
 	}
 
 	if (Offset > FileBufferSize || FileLength > FileBufferSize - Offset)
 	{
-		Print(L"LOAD section %d skipped because it lies outside the file\n", Index);
+		LogPrint(L"LOAD section %d skipped because it lies outside the file\n", Index);
 		return FALSE;
 	}
 
@@ -420,21 +421,21 @@ static BOOLEAN FindLoadSegment64(
 	// Check overlapping
 	if (Ehdr->e_phoff < sizeof(Elf64_Ehdr))
 	{
-		Print(L"ELF header has overlapping\n");
+		LogPrint(L"ELF header has overlapping\n");
 		return FALSE;
 	}
 
 	if (Ehdr->e_phoff > FileBufferSize ||
 		(UINTN) Ehdr->e_phnum * sizeof(Elf64_Phdr) > FileBufferSize - Ehdr->e_phoff)
 	{
-		Print(L"ELF program headers lie outside the file\n");
+		LogPrint(L"ELF program headers lie outside the file\n");
 		return FALSE;
 	}
 
 	Segment->EntryPoint = Ehdr->e_entry;
 	Phdr = (VOID*)(((UINTN) FileBuffer) + (UINTN) Ehdr->e_phoff);
 
-	Print(L"%d sections will be inspected.\n", Ehdr->e_phnum);
+	LogPrint(L"%d sections will be inspected.\n", Ehdr->e_phnum);
 
 	// Determine LOAD section. Exit on the first result
 	for (UINTN ph_idx = 0; ph_idx < Ehdr->e_phnum; ph_idx++)
@@ -475,21 +476,21 @@ static BOOLEAN FindLoadSegment32(
 	// Check overlapping
 	if (Ehdr->e_phoff < sizeof(Elf32_Ehdr))
 	{
-		Print(L"ELF header has overlapping\n");
+		LogPrint(L"ELF header has overlapping\n");
 		return FALSE;
 	}
 
 	if (Ehdr->e_phoff > FileBufferSize ||
 		(UINTN) Ehdr->e_phnum * sizeof(Elf32_Phdr) > FileBufferSize - Ehdr->e_phoff)
 	{
-		Print(L"ELF program headers lie outside the file\n");
+		LogPrint(L"ELF program headers lie outside the file\n");
 		return FALSE;
 	}
 
 	Segment->EntryPoint = Ehdr->e_entry;
 	Phdr = (VOID*)(((UINTN) FileBuffer) + Ehdr->e_phoff);
 
-	Print(L"%d sections will be inspected.\n", Ehdr->e_phnum);
+	LogPrint(L"%d sections will be inspected.\n", Ehdr->e_phnum);
 
 	// Determine LOAD section. Exit on the first result
 	for (UINTN ph_idx = 0; ph_idx < Ehdr->e_phnum; ph_idx++)
@@ -583,7 +584,7 @@ static EFI_STATUS ReadPayloadFromVolume(
 
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Failed to invoke HandleProtocol.\n");
+		LogPrint(L"Failed to invoke HandleProtocol.\n");
 		return EFI_NOT_FOUND;
 	}
 
@@ -594,7 +595,7 @@ static EFI_STATUS ReadPayloadFromVolume(
 
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Fail to get file protocol handle\n");
+		LogPrint(L"Fail to get file protocol handle\n");
 		return EFI_NOT_FOUND;
 	}
 
@@ -615,7 +616,7 @@ static EFI_STATUS ReadPayloadFromVolume(
 	}
 
 	// Read image
-	Print(L"Opened payload image %s\n", PayloadFileName);
+	LogPrint(L"Opened payload image %s\n", PayloadFileName);
 
 	Status = PayloadFileProtocol->GetInfo(
 		PayloadFileProtocol,
@@ -634,7 +635,7 @@ static EFI_STATUS ReadPayloadFromVolume(
 
 		if (EFI_ERROR(Status))
 		{
-			Print(L"Failed to allocate pool for file info: %r\n", Status);
+			LogPrint(L"Failed to allocate pool for file info: %r\n", Status);
 			PayloadFileInformation = NULL;
 			goto local_cleanup;
 		}
@@ -655,15 +656,15 @@ static EFI_STATUS ReadPayloadFromVolume(
 
 	if (EFI_ERROR(Status) || PayloadFileInformation == NULL)
 	{
-		Print(L"Failed to stat payload image: %r\n", Status);
+		LogPrint(L"Failed to stat payload image: %r\n", Status);
 		if (!EFI_ERROR(Status)) Status = EFI_DEVICE_ERROR;
 		goto local_cleanup;
 	}
 
-	Print(L"Payload image size: 0x%llx\n", PayloadFileInformation->FileSize);
+	LogPrint(L"Payload image size: 0x%llx\n", PayloadFileInformation->FileSize);
 	if (PayloadFileInformation->FileSize > UINT32_MAX)
 	{
-		Print(L"Payload image is too large\n");
+		LogPrint(L"Payload image is too large\n");
 		Status = EFI_BAD_BUFFER_SIZE;
 		goto local_cleanup;
 	}
@@ -679,7 +680,7 @@ static EFI_STATUS ReadPayloadFromVolume(
 
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Failed to allocate pool for file: %r\n", Status);
+		LogPrint(L"Failed to allocate pool for file: %r\n", Status);
 		Buffer = NULL;
 		goto local_cleanup;
 	}
@@ -698,12 +699,12 @@ static EFI_STATUS ReadPayloadFromVolume(
 
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Failed to read file: %r\n", Status);
+		LogPrint(L"Failed to read file: %r\n", Status);
 		gBS->FreePool(Buffer);
 		goto local_cleanup;
 	}
 
-	Print(L"Payload loaded into memory at 0x%x.\n", Buffer);
+	LogPrint(L"Payload loaded into memory at 0x%x.\n", Buffer);
 
 	*PayloadFileBuffer = Buffer;
 	*PayloadFileBufferSize = BufferSize;
@@ -755,7 +756,7 @@ static EFI_STATUS PrepareUefiEnvironment(
 	Status = PCIExpressProtocol->PCIeInitHardware(PCIExpressProtocol);
 	ASSERT(Status == EFI_SUCCESS);
 
-	Print(L"PCI Express initialized \n");
+	LogPrint(L"PCI Express initialized \n");
 
 	// Configure environment HOB
 	PreloaderEnv.Header = PRELOADER_HEADER;
@@ -764,7 +765,7 @@ static EFI_STATUS PrepareUefiEnvironment(
 	Status = gRT->GetTime(&PreloaderEnv.BootTimeEpoch, NULL);
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Time retrieval failed \n");
+		LogPrint(L"Time retrieval failed \n");
 		return Status;
 	}
 
@@ -778,7 +779,7 @@ static EFI_STATUS PrepareUefiEnvironment(
 	);
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Variable retrieval failed \n");
+		LogPrint(L"Variable retrieval failed \n");
 		return Status;
 	}
 
@@ -832,7 +833,7 @@ static EFI_STATUS PrepareUefiEnvironment(
 	);
 	if (EFI_ERROR(Status))
 	{
-		Print(L"CRC32 calc failed \n");
+		LogPrint(L"CRC32 calc failed \n");
 		return Status;
 	}
 	PreloaderEnv.Crc32 = PreloaderEnvCrc32;
@@ -844,7 +845,7 @@ static EFI_STATUS PrepareUefiEnvironment(
 	);
 	if (EFI_ERROR(Status))
 	{
-		Print(L"CRC32v2 calc failed \n");
+		LogPrint(L"CRC32v2 calc failed \n");
 		return Status;
 	}
 	PreloaderEnv.Crc32v2 = PreloaderEnvCrc32;
@@ -860,7 +861,7 @@ static EFI_STATUS PrepareUefiEnvironment(
 	// Copy HOB for PEI pickup
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Page allocation failed \n");
+		LogPrint(L"Page allocation failed \n");
 		return Status;
 	}
 
@@ -1058,7 +1059,7 @@ EFI_STATUS EFIApp_Main(
 
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Fail to locate Simple File System Handles\n");
+		LogPrint(L"Fail to locate Simple File System Handles\n");
 		goto exit;
 	}
 
@@ -1081,7 +1082,7 @@ EFI_STATUS EFIApp_Main(
 
 	if (PayloadCount == 0)
 	{
-		Print(L"No payload image found. Looked for %s, %s and %s\n",
+		LogPrint(L"No payload image found. Looked for %s, %s and %s\n",
 			PayloadFileNames[0],
 			PayloadFileNames[1],
 			PayloadFileNames[2]);
@@ -1165,7 +1166,7 @@ EFI_STATUS EFIApp_Main(
 	// The ELF class decides how the payload is entered
 	if (PayloadFileBufferSize < EI_NIDENT)
 	{
-		Print(L"Payload image is too small to be an ELF file\n");
+		LogPrint(L"Payload image is too small to be an ELF file\n");
 		Status = EFI_LOAD_ERROR;
 		goto local_cleanup_file_pool;
 	}
@@ -1181,32 +1182,32 @@ EFI_STATUS EFIApp_Main(
 	}
 	else
 	{
-		Print(L"Fail: Neither an ELF32 nor an ELF64 file\n");
+		LogPrint(L"Fail: Neither an ELF32 nor an ELF64 file\n");
 		Status = EFI_LOAD_ERROR;
 		goto local_cleanup_file_pool;
 	}
 
-	Print(L"Proceeded to Payload load\n");
+	LogPrint(L"Proceeded to Payload load\n");
 
 	if (!(PayloadIsAArch64 ?
 		FindLoadSegment64(PayloadFileBuffer, PayloadFileBufferSize, &PayloadSegment) :
 		FindLoadSegment32(PayloadFileBuffer, PayloadFileBufferSize, &PayloadSegment)))
 	{
-		Print(L"Unable to find suitable LOAD section\n");
+		LogPrint(L"Unable to find suitable LOAD section\n");
 		Status = EFI_LOAD_ERROR;
 		goto local_cleanup_file_pool;
 	}
 
-	Print(L"ELF entry point = 0x%llx\n", PayloadSegment.EntryPoint);
-	Print(L"ELF offset = 0x%llx\n", PayloadSegment.Offset);
-	Print(L"ELF length = 0x%llx\n", PayloadSegment.MemLength);
+	LogPrint(L"ELF entry point = 0x%llx\n", PayloadSegment.EntryPoint);
+	LogPrint(L"ELF offset = 0x%llx\n", PayloadSegment.Offset);
+	LogPrint(L"ELF length = 0x%llx\n", PayloadSegment.MemLength);
 
 	// Ensure loader is not located too high
 	if (PayloadSegment.Address > UINT32_MAX ||
 		PayloadSegment.MemLength > UINT32_MAX ||
 		PayloadSegment.Address + PayloadSegment.MemLength - 1 > UINT32_MAX)
 	{
-		Print(L"Loader located too high\n");
+		LogPrint(L"Loader located too high\n");
 		Status = EFI_INVALID_PARAMETER;
 		goto local_cleanup_file_pool;
 	}
@@ -1217,7 +1218,7 @@ EFI_STATUS EFIApp_Main(
 		if (EFI_ERROR(Status)) goto exit;
 
 		// Jump to LOAD section entry point and never returns
-		Print(L"\nJump to address 0x%llx. See you in AArch64...\n", PayloadSegment.EntryPoint);
+		LogPrint(L"\nJump to address 0x%llx. See you in AArch64...\n", PayloadSegment.EntryPoint);
 		JumpToAddressAArch64(
 			ImageHandle,
 			&PayloadSegment
@@ -1226,7 +1227,7 @@ EFI_STATUS EFIApp_Main(
 	else
 	{
 		// Jump to LOAD section entry point and never returns
-		Print(L"\nJump to address 0x%llx. See you in LK...\n", PayloadSegment.EntryPoint);
+		LogPrint(L"\nJump to address 0x%llx. See you in LK...\n", PayloadSegment.EntryPoint);
 		JumpToAddressAArch32(
 			ImageHandle,
 			&PayloadSegment

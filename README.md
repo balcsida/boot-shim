@@ -71,6 +71,11 @@ The Windows Boot Manager's own menu cannot be made larger: it draws a fixed 80x2
 text grid with at most 30 pixel high characters, which is about a millimetre per line
 on the 1440x2560 screen of a Lumia 950 or 950 XL.
 
+For the same reason Boot Shim does not write its messages (loading the payload,
+errors) to the firmware's text console. It draws them with the menu's font, as big
+as the line under each menu entry (2x on those phones), and falls back to the
+console only when there is no usable display.
+
 The payload has to be an executable ELF whose `LOAD` segment starts at the entry point
 and has the same physical and virtual address. That segment must lie below 4GB.
 

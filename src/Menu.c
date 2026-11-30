@@ -5,10 +5,6 @@
 #define MENU_POLL_MICROSECONDS      20000
 #define MENU_POLLS_PER_SECOND       (1000000 / MENU_POLL_MICROSECONDS)
 
-// The text is scaled in whole steps so that about 30 title characters fit
-// across the short side of the screen: 3x on 1440 pixels, 2x on 1080, 1x on 720.
-#define MENU_PIXELS_PER_SCALE_STEP  480
-
 static const SCREEN_COLOR mColorBackground = { 0x00, 0x00, 0x00 };
 static const SCREEN_COLOR mColorText = { 0xFF, 0xFF, 0xFF };
 static const SCREEN_COLOR mColorDim = { 0xA0, 0xA0, 0xA0 };
@@ -96,10 +92,10 @@ static VOID LayoutScreen(
 	UINTN Count
 )
 {
-	UINTN ShortSide = Screen->Base.Width < Screen->Base.Height ? Screen->Base.Width : Screen->Base.Height;
 	UINTN LongestTitle = ScreenTextLength(mHeaderTitle);
 	UINTN LongestDetail = LongestLength(mHeaderDetail, mCountdownSample);
-	UINTN TitleScale = ShortSide / MENU_PIXELS_PER_SCALE_STEP;
+	// About 30 title characters across the short side
+	UINTN TitleScale = ScreenReadableScale(&Screen->Base);
 	UINTN DetailScale;
 	UINTN HeaderHeight = 0;
 	UINTN FooterHeight = 0;
@@ -118,11 +114,9 @@ static VOID LayoutScreen(
 		if (ScreenTextLength(Entries[Index].Detail) > LongestDetail) LongestDetail = ScreenTextLength(Entries[Index].Detail);
 	}
 
-	if (TitleScale < 1) TitleScale = 1;
-
 	for (; TitleScale >= 1 && !Fits; TitleScale--)
 	{
-		for (DetailScale = TitleScale >= 3 ? TitleScale - 1 : TitleScale; DetailScale >= 1; DetailScale--)
+		for (DetailScale = ScreenDetailScale(TitleScale); DetailScale >= 1; DetailScale--)
 		{
 			UINTN Sides;
 

@@ -1,5 +1,6 @@
 #include "Charge.h"
 #include "Screen.h"
+#include "Log.h"
 
 // The power button. UEFI's SCAN_SUSPEND; gnu-efi does not define it. The
 // Windows boot library turns this scan code into its own power key.
@@ -146,7 +147,7 @@ BOOLEAN ChargeModeDetect(CHARGE_BATTERY* Battery)
 	if (!InFirmwareMemory((UINTN) Protocol, sizeof(VOID*), FALSE) ||
 		!IsFirmwareFunction((VOID*) Protocol->GetBatteryStatus))
 	{
-		Print(L"Charge mode: battery interface not in firmware memory, skipped\n");
+		LogPrint(L"Charge mode: battery interface not in firmware memory, skipped\n");
 		return FALSE;
 	}
 
@@ -154,11 +155,11 @@ BOOLEAN ChargeModeDetect(CHARGE_BATTERY* Battery)
 	Status = ReadBattery(Battery);
 	if (EFI_ERROR(Status))
 	{
-		Print(L"Charge mode: battery not readable (%r), skipped\n", Status);
+		LogPrint(L"Charge mode: battery not readable (%r), skipped\n", Status);
 		return FALSE;
 	}
 
-	Print(L"Charge mode: battery %d%%, %d mA\n", Battery->StateOfCharge, Battery->CurrentIntoBattery);
+	LogPrint(L"Charge mode: battery %d%%, %d mA\n", Battery->StateOfCharge, Battery->CurrentIntoBattery);
 
 	return Battery->CurrentIntoBattery > CHARGE_CHARGING_MA;
 }

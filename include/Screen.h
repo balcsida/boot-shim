@@ -64,6 +64,19 @@ UINTN ScreenTextLength(CHAR16* Text);
 UINTN ScreenTextWidth(CHAR16* Text, UINTN Scale);
 UINTN ScreenTextHeight(UINTN Scale);
 
+// Text scale for reading on this screen, in whole steps: about 30 characters
+// across the short side, so 3x on 1440 pixels, 2x on 1080 and 1x on 720
+UINTN ScreenReadableScale(SCREEN* Screen);
+
+// Scale for the smaller text that goes with titles drawn at TitleScale, like
+// the line under each menu entry: a step smaller from 3x up, so 2x on 1440
+// and 1080 pixels
+UINTN ScreenDetailScale(UINTN TitleScale);
+
+// Goes up with every ScreenOpen, so a screen can tell that another one has
+// drawn over it since
+UINTN ScreenGeneration(VOID);
+
 // Opens the console input the way the Windows Boot Manager does
 VOID ScreenOpenInput(SCREEN_INPUT* Input);
 
