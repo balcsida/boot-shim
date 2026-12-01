@@ -1112,6 +1112,15 @@ EFI_STATUS EFIApp_Main(
 		}
 	}
 
+	// Asked for with a file on the EFIESP, e.g. from Windows before a restart,
+	// so that a PC can copy files to the phone without anyone touching it. If
+	// mass storage doesn't start, the boot goes on as usual.
+	if (MassStorageRequested(ImageHandle))
+	{
+		if (MassStorageAvailable()) MassStorageRun(ImageHandle);
+		else LogPrint(L"Mass storage was asked for, but there is no USB function controller\n");
+	}
+
 	// Load payload
 	Status = gBS->LocateHandleBuffer(
 		ByProtocol,

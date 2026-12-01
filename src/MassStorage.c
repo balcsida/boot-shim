@@ -36,6 +36,13 @@
 // than the gap belong to one press; a press this long leaves.
 #define UMS_LONG_PRESS_MS           2000
 #define UMS_REPEAT_GAP_MS           600
+// After the PC ejects the disk, the phone restarts on its own after this long
+// unless a button is pressed
+#define UMS_EJECT_RESTART_MS        3000
+
+// On the volume Boot Shim was started from (the EFIESP): when it is there at
+// start, Boot Shim removes it and goes straight to mass storage
+#define UMS_REQUEST_PATH            L"\\EFI\\boot\\BootShim.ums"
 
 // Bulk-only transport
 #define UMS_CBW_SIGNATURE           0x43425355
@@ -222,6 +229,8 @@ typedef struct _UMS_UI {
 	BOOLEAN BlockDrawn;
 
 	CHAR16 DiskLine[48];
+	// Seconds left before the restart that follows an eject, 0 when none
+	UINTN Countdown;
 } UMS_UI;
 
 static EFI_GUID mUsbFnGuid = EFI_USBFN_IO_PROTOCOL_GUID;
@@ -236,6 +245,7 @@ static CHAR16* mTitle = L"Mass storage";
 static CHAR16* mHint = L"Hold power: restart";
 // The widest lines, to size the block
 static CHAR16* mWidestStatus = L"Ejected, safe to restart";
+static CHAR16* mWidestCountdown = L"Restarting in 9 s, any button: stay";
 static CHAR16* mWidestCounts = L"Read 9999999 MB, written 9999999 MB";
 
 // Microsoft's mass storage identity from developermenu.efi, so that a PC
@@ -1833,7 +1843,8 @@ static VOID LayoutUi(UMS_UI* Ui)
 
 	// Shrink the small text until the widest line fits
 	while (Ui->TextScale > 1 &&
-		ScreenTextWidth(mWidestCounts, Ui->TextScale) > Ui->Screen.Width - Ui->Screen.Width / 10)
+		(ScreenTextWidth(mWidestCounts, Ui->TextScale) > Ui->Screen.Width - Ui->Screen.Width / 10 ||
+		ScreenTextWidth(mWidestCountdown, Ui->TextScale) > Ui->Screen.Width - Ui->Screen.Width / 10))
 	{
 		Ui->TextScale--;
 	}
@@ -1842,6 +1853,7 @@ static VOID LayoutUi(UMS_UI* Ui)
 	if (ScreenTextWidth(mWidestCounts, Ui->TextScale) > Widest) Widest = ScreenTextWidth(mWidestCounts, Ui->TextScale);
 	if (ScreenTextWidth(Ui->DiskLine, Ui->TextScale) > Widest) Widest = ScreenTextWidth(Ui->DiskLine, Ui->TextScale);
 	if (ScreenTextWidth(mWidestStatus, Ui->TextScale) > Widest) Widest = ScreenTextWidth(mWidestStatus, Ui->TextScale);
+	if (ScreenTextWidth(mWidestCountdown, Ui->TextScale) > Widest) Widest = ScreenTextWidth(mWidestCountdown, Ui->TextScale);
 
 	Ui->BlockWidth = Widest;
 	Ui->BlockHeight = ScreenTextHeight(Ui->TitleScale) + 7 * ScreenTextHeight(Ui->TextScale);
@@ -1859,6 +1871,8 @@ static VOID DrawUi(UMS_UI* Ui, UMS* Ums, BOOLEAN NewPlace)
 {
 	CHAR16 Counts[48];
 	CHAR16 Battery[24];
+	CHAR16 Countdown[48];
+	CHAR16* Status = StatusText(Ums);
 	UINTN Line;
 
 	if (!Ui->HasScreen) return;
@@ -1894,10 +1908,16 @@ static VOID DrawUi(UMS_UI* Ui, UMS* Ums, BOOLEAN NewPlace)
 		Battery[0] = 0;
 	}
 
+	if (Ui->Countdown != 0)
+	{
+		UnicodeSPrint(Countdown, sizeof(Countdown), L"Restarting in %u s, any button: stay", (UINT32) Ui->Countdown);
+		Status = Countdown;
+	}
+
 	Line = Ui->BlockY;
 	ScreenDrawText(&Ui->Screen, mTitle, Ui->BlockX, Line, Ui->TitleScale, &mColorTitle);
 	Line += ScreenTextHeight(Ui->TitleScale) + ScreenTextHeight(Ui->TextScale) / 2;
-	ScreenDrawText(&Ui->Screen, StatusText(Ums), Ui->BlockX, Line, Ui->TextScale, &mColorText);
+	ScreenDrawText(&Ui->Screen, Status, Ui->BlockX, Line, Ui->TextScale, &mColorText);
 	Line += ScreenTextHeight(Ui->TextScale);
 	ScreenDrawText(&Ui->Screen, Ui->DiskLine, Ui->BlockX, Line, Ui->TextScale, &mColorText);
 	Line += ScreenTextHeight(Ui->TextScale);
@@ -1988,6 +2008,63 @@ static VOID ShowLeaving(UMS_UI* Ui)
 	ScreenDrawTextCentered(&Ui->Screen, L"Restarting", Ui->Screen.Height / 2, Ui->TextScale, &mColorTitle);
 }
 
+BOOLEAN MassStorageRequested(EFI_HANDLE ImageHandle)
+{
+	EFI_STATUS Status;
+	EFI_LOADED_IMAGE* Image = NULL;
+	EFI_SIMPLE_FILE_SYSTEM_PROTOCOL* FileSystem = NULL;
+	EFI_FILE_PROTOCOL* Root = NULL;
+	EFI_FILE_PROTOCOL* File = NULL;
+	BOOLEAN Requested = FALSE;
+
+	Status = gBS->HandleProtocol(ImageHandle, &LoadedImageProtocol, (VOID**) &Image);
+	if (EFI_ERROR(Status) || Image == NULL || Image->DeviceHandle == NULL) return FALSE;
+
+	Status = gBS->HandleProtocol(Image->DeviceHandle, &gEfiSimpleFileSystemProtocolGuid, (VOID**) &FileSystem);
+	if (EFI_ERROR(Status) || FileSystem == NULL) return FALSE;
+
+	if (EFI_ERROR(FileSystem->OpenVolume(FileSystem, &Root))) return FALSE;
+
+	Status = Root->Open(Root, &File, UMS_REQUEST_PATH, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
+	if (Status == EFI_NOT_FOUND)
+	{
+		Root->Close(Root);
+		return FALSE;
+	}
+
+	// Removed first, so that it is only once whatever happens next. Delete
+	// closes the file, and only EFI_SUCCESS means it is gone: a file that
+	// stayed would bring the phone back here at every start.
+	if (!EFI_ERROR(Status))
+	{
+		Status = File->Delete(File);
+		if (Status == EFI_SUCCESS)
+		{
+			Root->Flush(Root);
+
+			Status = Root->Open(Root, &File, UMS_REQUEST_PATH, EFI_FILE_MODE_READ, 0);
+			if (Status == EFI_NOT_FOUND)
+			{
+				Requested = TRUE;
+			}
+			else
+			{
+				if (!EFI_ERROR(Status)) File->Close(File);
+				Status = EFI_WARN_DELETE_FAILURE;
+			}
+		}
+	}
+
+	Root->Close(Root);
+
+	if (!Requested)
+	{
+		LogPrint(L"%EMass storage was asked for, but %s could not be removed (%r)%N\n", UMS_REQUEST_PATH, Status);
+	}
+
+	return Requested;
+}
+
 VOID MassStorageRun(EFI_HANDLE ImageHandle)
 {
 	EFI_STATUS Status;
@@ -2004,6 +2081,11 @@ VOID MassStorageRun(EFI_HANDLE ImageHandle)
 	UINT64 LastPress = 0;
 	BOOLEAN Pressing = FALSE;
 	UINTN SeenChanges;
+	// The restart after an eject: counting down since EjectAt, or called off
+	// with a button until the PC uses the disk again
+	BOOLEAN Counting = FALSE;
+	BOOLEAN Stayed = FALSE;
+	UINT64 EjectAt = 0;
 
 	// A long copy must not be cut short by the firmware's watchdog, in case it
 	// is still running: the UEFI boot manager gives every boot application it
@@ -2076,9 +2158,53 @@ VOID MassStorageRun(EFI_HANDLE ImageHandle)
 				if (Now - PressStart >= UMS_LONG_PRESS_MS) goto Leave;
 			}
 
+			// Any button calls off the restart after an eject
+			if (Counting)
+			{
+				Counting = FALSE;
+				Stayed = TRUE;
+				Ui.Countdown = 0;
+				if (Ui.ScreenOn) DrawUi(&Ui, Ums, FALSE);
+			}
+
 			// Any button shows the screen
 			if (!Ui.ScreenOn) ScreenOnUi(&Ui, Ums);
 			ScreenOnAt = Now;
+		}
+
+		// Only an eject, the PC saying it is done with the disk, starts the
+		// countdown; a cable pulled out does not. The PC reading or writing
+		// again calls it off.
+		if (!Ums->Ejected)
+		{
+			if (Counting)
+			{
+				Counting = FALSE;
+				Ui.Countdown = 0;
+				if (Ui.ScreenOn) DrawUi(&Ui, Ums, FALSE);
+			}
+			Stayed = FALSE;
+		}
+		else if (!Counting && !Stayed)
+		{
+			Counting = TRUE;
+			EjectAt = Now;
+		}
+
+		if (Counting)
+		{
+			UINTN Left;
+
+			if (Now - EjectAt >= UMS_EJECT_RESTART_MS) goto Leave;
+
+			Left = (UINTN) ((UMS_EJECT_RESTART_MS - (Now - EjectAt) + 999) / 1000);
+			if (Left != Ui.Countdown)
+			{
+				Ui.Countdown = Left;
+				if (!Ui.ScreenOn) ScreenOnUi(&Ui, Ums);
+				else DrawUi(&Ui, Ums, FALSE);
+				ScreenOnAt = Now;
+			}
 		}
 
 		if (Pressing && Now - LastPress > UMS_REPEAT_GAP_MS) Pressing = FALSE;

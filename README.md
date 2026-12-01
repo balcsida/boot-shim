@@ -126,6 +126,9 @@ one.
   PC read and wrote, and the battery level. It is dim, turns off after 10 seconds and
   comes back, in a new spot, on a button press or when the connection changes.
 * **Holding power** for 2 seconds restarts the phone. Eject the disk on the PC first.
+* **Ejecting the disk** on the PC ("Safely remove") restarts the phone after a 3 second
+  countdown. Any button calls it off, and so does the PC using the disk again. Pulling
+  the cable out without ejecting does not restart it.
 * As with Microsoft's, leaving always restarts: the firmware only sees what the PC
   changed after that.
 
@@ -135,6 +138,21 @@ to it too, as with the Developer Menu's, so the same care applies: a wrong write
 partitions the phone starts from can leave it unable to boot. Setting
 `MASS_STORAGE_WRITABLE` in `src/MassStorage.c` to 0 offers the disk read-only (the PC
 then sees it write protected).
+
+To go straight to mass storage at the next start, without the menu, put a file named
+`\EFI\boot\BootShim.ums` on the EFIESP (its content doesn't matter). Boot Shim removes
+it first, so it works once, and if it can't remove it, it doesn't start mass storage.
+From the phone's Windows, for example:
+
+```
+mountvol X: /s
+echo.> X:\EFI\boot\BootShim.ums
+mountvol X: /d
+shutdown /r /t 0
+```
+
+With the restart on eject, a PC can copy files to the phone and have it start them,
+without anyone touching it.
 
 The entry only shows when the firmware has the USB function protocol
 (`EFI_USBFN_IO_PROTOCOL`, revision 1.1 or later) and its functions point into firmware

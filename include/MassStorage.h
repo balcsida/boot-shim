@@ -17,9 +17,16 @@
 // TRUE when the firmware has a USB function controller this can drive
 BOOLEAN MassStorageAvailable(VOID);
 
+// TRUE when \EFI\boot\BootShim.ums is on the volume ImageHandle was started
+// from, and it could be removed: a one-time request, for example from the
+// phone's Windows, to go straight to mass storage. When it can't be removed,
+// FALSE, so that it can't bring the phone back to mass storage at every start.
+BOOLEAN MassStorageRequested(EFI_HANDLE ImageHandle);
+
 // Runs mass storage mode. ImageHandle is the image Boot Shim was started
 // through: the eMMC is the disk its volume is on. Restarts the phone when the
-// user leaves; returns only when mass storage could not start, after saying
+// user leaves, or a few seconds after the PC ejects the disk unless a button
+// is pressed; returns only when mass storage could not start, after saying
 // why.
 VOID MassStorageRun(EFI_HANDLE ImageHandle);
 
